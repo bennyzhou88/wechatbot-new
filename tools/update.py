@@ -74,16 +74,22 @@ def running_processes():
     except ImportError:
         return []
     found = []
-    root = os.path.normcase(ROOT)
-    for p in psutil.process_iter(['pid', 'cmdline', 'cwd']):
+    root = os.path.normcase(os.path.abspath(ROOT))
+    targets = {os.path.normcase(os.path.join(root, n)) for n in ('bot.py', 'config_editor.py')}
+    me = {os.getpid(), os.getppid()}
+    for p in psutil.process_iter(['pid', 'name', 'cmdline', 'cwd']):
         try:
-            cmd = p.info.get('cmdline') or []
-            joined = os.path.normcase(' '.join(cmd))
-            cwd = os.path.normcase(p.info.get('cwd') or '')
-            if p.pid == os.getpid():
+            if p.pid in me:
                 continue
-            if any(x in joined for x in ('bot.py', 'config_editor.py')) and (root in joined or cwd == root):
-                found.append(p)
+            # 只认 python 进程，且某个参数就是本目录下的 bot.py / config_editor.py
+            if 'python' not in (p.info.get('name') or '').lower():
+                continue
+            cwd = p.info.get('cwd') or ''
+            for arg in (p.info.get('cmdline') or [])[1:]:
+                full = arg if os.path.isabs(arg) else os.path.join(cwd, arg)
+                if os.path.normcase(os.path.abspath(full)) in targets:
+                    found.append(p)
+                    break
         except Exception:
             continue
     return found
