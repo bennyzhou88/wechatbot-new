@@ -220,6 +220,8 @@ LEADER_LIST = []
 # 客户消息转发给谁（负责答复客户的同事，填微信备注）。同事回「#编号 内容」
 # 或引用那条转发回复，机器人会转给对应客户。留空 = 发到 OWNER_NOTIFY_TARGET
 CUSTOMER_FORWARD_TARGET = ''
+# 值班同事候选名单（配置页「值班同事」下拉框的选项，网页里添加即可）
+DUTY_COLLEAGUE_OPTIONS = []
 # 给你本人的提醒（出错、请你导入日历等）
 OWNER_NOTIFY_TARGET = '文件传输助手'
 # 已有的老客户（启动时就纳入客服）；新客户靠自动发现

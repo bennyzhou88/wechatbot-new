@@ -482,3 +482,32 @@ def test_parse_config_value_with_comments():
     assert p("'#3 号'") == (True, '#3 号')
     assert p('10  # 秒') == (True, 10)
     assert p("'没闭合") == (False, None)
+
+
+def test_switch_duty_colleague_at_runtime(tmp_path, monkeypatch):
+    import threading
+    cfg = {'CUSTOMER_FORWARD_TARGET': '同事甲', 'LEADER_LIST': []}
+    integration, wx, user_names = _setup_integration(tmp_path, monkeypatch, cfg)
+    assert '同事甲' in user_names
+    integration._on_new_chat('wxid_c', '客户C', False)
+    # 配置页里把值班同事换成同事乙（机器人运行中）
+    integration.settings._getter = lambda k, d=None: {
+        **{'ASSISTANT_ENABLE': True, 'CUSTOMER_AUTO_DISCOVER': False,
+           'ASSISTANT_WORK_DIR': str(tmp_path / 'ws'), 'LEADER_LIST': []},
+        'CUSTOMER_FORWARD_TARGET': '同事乙',
+        'DUTY_COLLEAGUE_OPTIONS': ['同事甲', '同事乙']}.get(k, settings.DEFAULTS.get(k, d))
+    wx.sent.clear()
+    before = set(threading.enumerate())
+    integration.handle_batch('客户C', ['还在吗'])
+    _join_new_threads(before)
+    assert '同事乙' in user_names and '同事乙' in wx.listening
+    assert any(w == '同事乙' and '【#1 客户：客户C】' in t for w, t in wx.sent)
+    assert integration.role_of('同事乙') == integration.RELAYER
+    # 上一班的同事甲仍能用「#编号」答复，不会落到原来的陪聊逻辑
+    assert integration.role_of('同事甲') == integration.RELAYER
+    wx.sent.clear()
+    before = set(threading.enumerate())
+    integration.handle_batch('同事甲', ['#1 稍等我查一下'])
+    _join_new_threads(before)
+    assert ('客户C', '稍等我查一下') in wx.sent
+    integration._S = None

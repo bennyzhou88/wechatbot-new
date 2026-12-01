@@ -364,6 +364,41 @@ def bot_status():
 
     return {"status": current_status}
 
+def _clean_duty_options(raw):
+    """值班同事名单：接受 JSON 数组字符串或列表，去空、去重、保持顺序。"""
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw) if raw.strip() else []
+        except Exception:
+            raw = [x for x in re.split(r'[,，]', raw)]
+    out = []
+    for x in raw if isinstance(raw, list) else []:
+        name = str(x).strip()[:60]
+        if name and name not in out:
+            out.append(name)
+    return out
+
+
+@app.route('/duty_colleague', methods=['POST'])
+@login_required
+def duty_colleague():
+    """保存值班同事名单与当前值班人。机器人运行中也允许：机器人每次转发都会重新读这一项。"""
+    data = request.get_json(silent=True) or {}
+    options = _clean_duty_options(data.get('options', []))
+    current = str(data.get('current', '') or '').strip()[:60]
+    if current and current not in options:
+        options.append(current)
+    try:
+        cfg = parse_config()
+        if 'DUTY_COLLEAGUE_OPTIONS' not in cfg or 'CUSTOMER_FORWARD_TARGET' not in cfg:
+            validate_config()   # 老 config.py 先补上缺的键，update_config 只改已有的行
+        update_config({'DUTY_COLLEAGUE_OPTIONS': options, 'CUSTOMER_FORWARD_TARGET': current})
+    except Exception as e:
+        app.logger.error(f"保存值班同事失败: {e}")
+        return jsonify({'error': str(e)}), 500
+    return jsonify({'options': options, 'current': current})
+
+
 @app.route('/submit_config', methods=['POST'])
 @login_required
 def submit_config():
@@ -430,6 +465,10 @@ def submit_config():
 
             value_from_form = request.form[key_from_form].strip()
             
+            if key_from_form == 'DUTY_COLLEAGUE_OPTIONS':
+                new_values_for_config_py[key_from_form] = _clean_duty_options(value_from_form)
+                continue
+
             if key_from_form == 'GROUP_KEYWORD_LIST':
                 if value_from_form:
                     normalized_value = re.sub(r'，|\s+', ',', value_from_form)

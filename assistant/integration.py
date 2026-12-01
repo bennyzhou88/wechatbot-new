@@ -111,7 +111,9 @@ def setup(wx, get_config, user_names, add_listen, sending_guard, llm_factory):
 
     leaders = settings.get_list('LEADER_LIST')
     forward = settings.get('CUSTOMER_FORWARD_TARGET')
-    for name in leaders + ([forward] if forward and forward not in leaders else []):
+    colleagues = [forward] if forward else []
+    colleagues += [n for n in settings.get_list('DUTY_COLLEAGUE_OPTIONS') if n not in colleagues]
+    for name in leaders + [c for c in colleagues if c not in leaders]:
         if name not in user_names and add_listen(name):
             user_names.append(name)
     log.info('[助理] 已启用。领导：%s；客户消息转给：%s；给本人的提醒 → %s',
@@ -154,9 +156,14 @@ def role_of(who, is_group=False):
     if not enabled():
         return roles.OTHER
     r = _S.roles.role_of(who, is_group)
-    if r == roles.OTHER and not is_group and who and who == settings.get('CUSTOMER_FORWARD_TARGET'):
+    if r == roles.OTHER and not is_group and who and _is_colleague(who):
         return RELAYER
     return r
+
+
+def _is_colleague(name):
+    """当前值班同事，或值班名单里的任何一位（换班后，上一班的同事仍可用「#编号」答复）。"""
+    return name == settings.get('CUSTOMER_FORWARD_TARGET') or name in settings.get_list('DUTY_COLLEAGUE_OPTIONS')
 
 
 # ---------------------------------------------------------------- 同事答复转给客户
@@ -261,9 +268,25 @@ def handle_batch(who, messages):
     return True
 
 
+def ensure_forward_target_listened():
+    """值班同事可能在运行中被换掉（配置页「值班同事」）：新同事也要监听，才收得到他的「#编号」答复。"""
+    name = settings.get('CUSTOMER_FORWARD_TARGET')
+    if not name or name in _S.user_names:
+        return
+    try:
+        if _S.add_listen(name):
+            _S.user_names.append(name)
+            log.info('[助理] 值班同事已切换为 %s，已开始监听', name)
+        else:
+            log.warning('[助理] 监听值班同事 %s 失败（名字在微信里找不到？）', name)
+    except Exception as e:
+        log.warning('[助理] 监听值班同事 %s 出错：%s', name, e)
+
+
 def _run_batch(who, r, messages):
     if r == roles.CUSTOMER:
         try:
+            ensure_forward_target_listened()
             _S.desk.handle(who, messages)
         except Exception as e:
             log.error('[助理] 客服处理 %s 失败：%s', who, e, exc_info=True)
@@ -313,8 +336,8 @@ def _on_new_chat(username, nickname, brand_new):
     if name in settings.get_list('CUSTOMER_IGNORE_LIST') or name in settings.get_list('LEADER_LIST'):
         log.info('[助理] %s 在忽略名单/领导名单里，不当客户', name)
         return
-    if name in (settings.get('OWNER_NOTIFY_TARGET'), settings.get('CUSTOMER_FORWARD_TARGET')):
-        log.info('[助理] %s 是转发对象/本人提醒对象，不当客户', name)
+    if name == settings.get('OWNER_NOTIFY_TARGET') or _is_colleague(name):
+        log.info('[助理] %s 是值班同事/本人提醒对象，不当客户', name)
         return
     history = _S.m.history(name, 10)
     last = history.strip().splitlines()[-1] if history.strip() else ''
@@ -329,6 +352,7 @@ def _on_new_chat(username, nickname, brand_new):
         _S.user_names.append(name)
     _S.roles.add_customer(name)
     log.info('[助理] 接入%s：%s', '新好友' if brand_new else '新客户会话', name)
+    ensure_forward_target_listened()
     # 触发发现的那条消息在开始监听之前，监听收不到，这里补处理一次
     recent = history.strip().splitlines()[-5:] if history.strip() else []
     _S.desk.handle(name, recent, is_new_friend=brand_new, history=history)

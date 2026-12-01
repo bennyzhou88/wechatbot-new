@@ -580,6 +580,12 @@ a:hover { color: var(--vl-accent) !important; }
         .form-group {
             margin-bottom: 20px;
         }
+        .duty-row { display: flex; gap: 10px; align-items: flex-start; flex-wrap: wrap; }
+        .duty-row select, .duty-row input[type="text"] { flex: 1 1 240px; max-width: 420px; }
+        .duty-row button { flex: 0 0 auto; }
+        .duty-btn-secondary { background: transparent !important; border: 1px solid var(--vl-line, #555) !important; color: var(--vl-text, inherit) !important; }
+        .duty-status { min-height: 1.4em; font-size: 13px; color: var(--vl-accent-soft, #4caf50); }
+        .duty-status.error { color: var(--vl-danger, #e53935); }
         label {
             display: block;
             margin-bottom: 8px;
@@ -2193,6 +2199,94 @@ a:hover { color: var(--vl-accent) !important; }
                     alertDiv.style.display = 'none';
                 }, 5000);
             }
+
+            // ---------------- 值班同事：名单可保存、下拉单选、选完立即生效 ----------------
+            (function initDutyColleague() {
+                const select = document.getElementById('dutySelect');
+                if (!select) return;
+                const optionsField = document.getElementById('dutyOptionsField');
+                const newName = document.getElementById('dutyNewName');
+                const addBtn = document.getElementById('dutyAddBtn');
+                const removeBtn = document.getElementById('dutyRemoveBtn');
+                const status = document.getElementById('dutyStatus');
+
+                let options = [];
+                let current = '';
+                try { options = JSON.parse(optionsField.value || '[]'); } catch (e) { options = []; }
+                try { current = JSON.parse(document.getElementById('dutyCurrentInitial').value || '""'); } catch (e) { current = ''; }
+                if (!Array.isArray(options)) options = [];
+                options = options.map(x => String(x).trim()).filter(Boolean);
+                // 以前在 config.py 里手填过的值班同事，自动收进名单
+                if (current && !options.includes(current)) options.push(current);
+
+                function render() {
+                    while (select.options.length > 1) select.remove(1);
+                    options.forEach(name => {
+                        const opt = document.createElement('option');
+                        opt.value = name;
+                        opt.textContent = name;
+                        select.appendChild(opt);
+                    });
+                    select.value = current;
+                    optionsField.value = JSON.stringify(options);
+                    removeBtn.disabled = !current;
+                }
+
+                function showStatus(text, isError) {
+                    status.textContent = text;
+                    status.classList.toggle('error', !!isError);
+                }
+
+                async function persist(successText) {
+                    try {
+                        const res = await fetch('/duty_colleague', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ options: options, current: current })
+                        });
+                        const data = await res.json().catch(() => ({}));
+                        if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+                        options = data.options;
+                        current = data.current;
+                        render();
+                        showStatus(successText, false);
+                    } catch (err) {
+                        showStatus('保存失败：' + err.message, true);
+                    }
+                }
+
+                select.addEventListener('change', () => {
+                    current = select.value;
+                    removeBtn.disabled = !current;
+                    persist(current ? `已切换：客户消息现在转给「${current}」` : '已清空：客户消息转到文件传输助手');
+                });
+
+                function addName() {
+                    const name = newName.value.trim();
+                    if (!name) { showStatus('请先输入同事的名字', true); newName.focus(); return; }
+                    if (!options.includes(name)) options.push(name);
+                    current = name;
+                    newName.value = '';
+                    render();
+                    persist(`已添加并设为值班：「${name}」`);
+                }
+                addBtn.addEventListener('click', addName);
+                newName.addEventListener('keydown', (e) => {
+                    if (e.key === 'Enter') { e.preventDefault(); addName(); }
+                });
+
+                removeBtn.addEventListener('click', () => {
+                    const name = select.value;
+                    if (!name) return;
+                    if (!confirm(`把「${name}」从值班名单里删除？`)) return;
+                    options = options.filter(x => x !== name);
+                    current = options[0] || '';
+                    render();
+                    persist(current ? `已删除「${name}」，现在转给「${current}」` : `已删除「${name}」，客户消息转到文件传输助手`);
+                });
+
+                render();
+            })();
 
             async function saveConfig() {
                 const form = document.getElementById('configForm');
@@ -3903,6 +3997,7 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
         <nav class="sidebar">
             <ul>
                 <li><a href="#" data-target="section-user-list">用户列表</a></li>
+                <li><a href="#" data-target="section-duty-colleague">值班同事</a></li>
                 <li><a href="#" data-target="section-prompt-management">Prompt管理</a></li>
                 <li><a href="#" data-target="section-chat-model">Chat 模型配置</a></li>
                 <li><a href="#" data-target="section-image-recognition">图片/表情包识别</a></li>
@@ -3994,6 +4089,35 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
                         <input type="number" step="200" min="500" id="CONTEXT_MAX_CHARS_input" name="CONTEXT_MAX_CHARS" value="{{ config.CONTEXT_MAX_CHARS or 2500 }}">
                     </div>
                     <small>提示：修改了用户对应的Prompt文件后保存配置时将自动清除该用户的上下文记忆。</small>
+                </div>
+
+                <div id="section-duty-colleague" class="content-panel">
+                    <h2>值班同事</h2>
+                    <div class="form-group">
+                        <label for="dutySelect">当前值班同事（客户消息转发给他）:</label>
+                        <div class="duty-row">
+                            <select id="dutySelect" name="CUSTOMER_FORWARD_TARGET">
+                                <option value="">（未设置：转发到「文件传输助手」）</option>
+                            </select>
+                            <button type="button" id="dutyRemoveBtn" class="duty-btn-secondary" title="把当前选中的人从名单里删掉">从名单删除</button>
+                        </div>
+                        <input type="hidden" id="dutyOptionsField" name="DUTY_COLLEAGUE_OPTIONS" value='{{ (config.DUTY_COLLEAGUE_OPTIONS or []) | tojson }}'>
+                        <input type="hidden" id="dutyCurrentInitial" value='{{ (config.CUSTOMER_FORWARD_TARGET or "") | tojson }}'>
+                        <div id="dutyStatus" class="duty-status" aria-live="polite"></div>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="dutyNewName">添加同事到名单:</label>
+                        <div class="duty-row">
+                            <input type="text" id="dutyNewName" placeholder="同事在你微信里显示的名字（有备注填备注）" maxlength="60">
+                            <button type="button" id="dutyAddBtn">添加并设为值班</button>
+                        </div>
+                        <small>
+                            名字要和你微信聊天列表里显示的<b>一字不差</b>（有备注就填备注）。<br>
+                            <b>选完立即生效</b>，机器人运行中也可以直接切换，不用点「保存配置」。<br>
+                            同事收到的转发带编号，例如【#3 客户：张三】。他回「#3 内容」或引用那条转发回复，机器人就把内容转给客户。
+                        </small>
+                    </div>
                 </div>
 
                 <div id="section-fun-lab" class="content-panel">

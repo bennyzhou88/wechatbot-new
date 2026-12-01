@@ -46,6 +46,8 @@ class RoleBook:
             return OTHER
         if who in (settings.get('OWNER_NOTIFY_TARGET'), settings.get('CUSTOMER_FORWARD_TARGET')):
             return OTHER
+        if who in settings.get_list('DUTY_COLLEAGUE_OPTIONS'):
+            return OTHER
         if who in self._customers or who in settings.get_list('CUSTOMER_LIST'):
             return CUSTOMER
         return OTHER
