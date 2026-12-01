@@ -56,7 +56,9 @@ class SessionWatcher:
                 current[u] = _signature(row)
         if self._seen is None:
             self._seen = current
-            log.info('会话基线已记录：%d 个会话', len(current))
+            log.info('[助理] 会话基线已记录：%d 个会话。之后有新消息的私聊会被接入客服', len(current))
+            if rows:
+                log.info('[助理] 会话记录字段：%s', sorted(rows[0].keys()))
             return []
         events = []
         for u, sig in current.items():
@@ -70,8 +72,10 @@ class SessionWatcher:
             if roles.is_system_session(u, nick):
                 continue
             if self.is_listened(nick) or self.is_listened(u):
+                log.debug('会话 %s 有新动静，已在监听中，交给监听处理', nick)
                 continue
             brand_new = old is None
+            log.info('[助理] 发现会话有新动静：%s（%s）%s', nick, u, '，是新会话' if brand_new else '')
             events.append((u, nick, brand_new))
         self._seen = current
         for u, nick, brand_new in events:

@@ -309,8 +309,10 @@ def _on_new_chat(username, nickname, brand_new):
     """会话列表里出现了没在监听的私聊。"""
     name = nickname or username
     if name in settings.get_list('CUSTOMER_IGNORE_LIST') or name in settings.get_list('LEADER_LIST'):
+        log.info('[助理] %s 在忽略名单/领导名单里，不当客户', name)
         return
     if name in (settings.get('OWNER_NOTIFY_TARGET'), settings.get('CUSTOMER_FORWARD_TARGET')):
+        log.info('[助理] %s 是转发对象/本人提醒对象，不当客户', name)
         return
     history = _S.m.history(name, 10)
     last = history.strip().splitlines()[-1] if history.strip() else ''
@@ -319,7 +321,7 @@ def _on_new_chat(username, nickname, brand_new):
         log.info('[助理] %s 有新动静但最后一句是自己发的，暂不接入', name)
         return
     if not _S.add_listen(name):
-        log.warning('[助理] 无法监听新会话 %s', name)
+        log.warning('[助理] 无法监听新会话 %s（名字在微信里找不到？）', name)
         return
     if name not in _S.user_names:
         _S.user_names.append(name)
