@@ -40,6 +40,7 @@ from wxbot import (WeChat, is_wechat_asset_url, sanitize_history_profile,
 from wechatauto.param import WxParam
 import contextlib
 from assistant import integration as assistant_integration
+from assistant.settings import parse_config_value as _parse_config_value
 WxParam.ENABLE_FILE_LOGGER = False
 WxParam.FORCE_MESSAGE_XBIAS = True
 
@@ -141,11 +142,17 @@ def get_dynamic_config(key, default_value=None):
         with open(config_path, 'r', encoding='utf-8') as f:
             content = f.read()
         
-        # 使用正则表达式查找配置项
+        # 使用正则表达式查找配置项。同一个键写了多次时取**最后一次**，
+        # 和 Python 执行 config.py 的结果一致（以前取第一次，会和实际生效的值对不上）
         pattern = rf"^{re.escape(key)}\s*=\s*(.+)$"
-        match = re.search(pattern, content, re.M)
+        matches = list(re.finditer(pattern, content, re.M))
+        match = matches[-1] if matches else None
         if match:
             value_str = match.group(1).strip()
+            # 容忍行尾注释：KEY = '值'  # 说明
+            ok, parsed = _parse_config_value(value_str)
+            if ok:
+                return parsed
             # 处理常见的Python字面量
             if value_str.lower() in ('true', 'false'):
                 return value_str.lower() == 'true'

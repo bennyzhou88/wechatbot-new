@@ -470,3 +470,15 @@ def test_ticket_ids_are_stable(tmp_path):
     _m2, desk2 = _desk(tmp_path, clock)            # 重启后编号不变
     assert desk2.ticket_for('A') == (1, False)
     assert desk2.customer_of(2) == 'B'
+
+
+def test_parse_config_value_with_comments():
+    from assistant.settings import parse_config_value as p
+    assert p('True') == (True, True)
+    assert p('True   # 总开关') == (True, True)
+    assert p("'王总'  # 同事备注") == (True, '王总')
+    assert p("['妈妈', '老婆']   # 测试期间不想被回") == (True, ['妈妈', '老婆'])
+    assert p("['a#1', 'b']  # 名单") == (True, ['a#1', 'b'])
+    assert p("'#3 号'") == (True, '#3 号')
+    assert p('10  # 秒') == (True, 10)
+    assert p("'没闭合") == (False, None)

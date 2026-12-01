@@ -102,7 +102,9 @@ def setup(wx, get_config, user_names, add_listen, sending_guard, llm_factory):
     global _S
     settings.configure(get_config)
     if not settings.get('ASSISTANT_ENABLE'):
-        log.info('[助理] 未启用（ASSISTANT_ENABLE = False），保持原聊天机器人行为。')
+        import config as _c
+        log.info('[助理] 未启用（读到 ASSISTANT_ENABLE = %r，配置文件：%s），保持原聊天机器人行为。',
+                 settings.get('ASSISTANT_ENABLE'), getattr(_c, '__file__', '?'))
         return None
     m = BotMessenger(wx, sending_guard)
     _S = _State(wx, m, user_names, add_listen, llm_factory)

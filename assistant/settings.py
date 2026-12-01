@@ -68,6 +68,34 @@ _getter = None
 _overrides = {}
 
 
+def parse_config_value(value_str):
+    """解析 config.py 里一行「KEY = 值」的值部分，容忍行尾注释。
+
+    例：  "True   # 总开关"         -> True
+          "'王总'  # 同事备注"      -> '王总'
+          "['a', '#b']  # 名单"     -> ['a', '#b']（引号里的 # 不算注释）
+    解析不了返回 (False, None)，否则 (True, 值)。
+    """
+    import ast
+    text = (value_str or '').strip()
+    candidates = [text]
+    # 从左往右在每个 # 处截断试一次：引号里的 # 截了会解析失败，自然被跳过
+    for i, ch in enumerate(text):
+        if ch == '#':
+            candidates.append(text[:i].strip())
+    for cand in candidates:
+        if not cand:
+            continue
+        low = cand.lower()
+        if low in ('true', 'false'):
+            return True, low == 'true'
+        try:
+            return True, ast.literal_eval(cand)
+        except Exception:
+            continue
+    return False, None
+
+
 def configure(getter=None, overrides=None):
     """getter(key, default) -> value；overrides 优先（测试用）。"""
     global _getter, _overrides
