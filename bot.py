@@ -38,6 +38,8 @@ from wxbot import (WeChat, is_wechat_asset_url, sanitize_history_profile,
                    dedupe_repeated_parts, acquire_instance_lock,
                    release_instance_lock)
 from wechatauto.param import WxParam
+import contextlib
+from assistant import integration as assistant_integration
 WxParam.ENABLE_FILE_LOGGER = False
 WxParam.FORCE_MESSAGE_XBIAS = True
 
@@ -709,6 +711,9 @@ def check_user_timeouts():
                 last_active = user_timers.get(user)
                 wait_time = user_wait_times.get(user)
 
+                # 客户/领导会话不发"主动找你聊天"的消息
+                if assistant_integration.bypass_legacy_features(user):
+                    continue
                 if isinstance(last_active, (int, float)) and isinstance(wait_time, (int, float)):
                     if current_epoch_time - last_active >= wait_time and not is_quiet_time():
                         # 检查是否启用了忽略群聊主动消息的配置
@@ -1593,6 +1598,11 @@ def message_listener(msg, chat):
         global bot_last_sent_msg
         bot_last_sent_msg[who] = msg
         logger.debug(f"已保存机器人发送给 {who} 的最后消息对象")
+        # 助理：区分是机器人发的还是真人在回客户（真人在聊时机器人不插嘴）
+        try:
+            assistant_integration.on_self_message(who, original_content)
+        except Exception as e:
+            logger.debug(f"助理 self 消息钩子失败: {e}")
         return  # 不处理机器人自己的消息
     elif msgattr != 'friend':
         logger.info(f"非好友消息，已忽略。")
@@ -1691,6 +1701,12 @@ def message_listener(msg, chat):
         else:
             original_content = f"[合并转发消息]: {mergecontent}"
     
+    # 助理：领导发来的文件（订单模板等）→ 找到本地路径交给智能体
+    try:
+        original_content = assistant_integration.annotate_incoming(msg, who, original_content)
+    except Exception as e:
+        logger.warning(f"助理处理文件消息失败: {e}")
+
     # 在处理完所有消息类型后检查内容是否为空
     if not original_content:
         logger.info("消息内容为空，已忽略。")
@@ -1789,7 +1805,8 @@ def message_listener(msg, chat):
             is_animation_emoji_in_original = True
         else:
             is_animation_emoji_in_original = False
-        if is_animation_emoji_in_original and ENABLE_EMOJI_RECOGNITION:
+        if (is_animation_emoji_in_original and ENABLE_EMOJI_RECOGNITION
+                and not assistant_integration.bypass_legacy_features(who)):
             handle_emoji_message(msg, who)
         else:
             handle_wxauto_message(msg, who)
@@ -2350,7 +2367,9 @@ def handle_wxauto_message(msg, who):
 
         # --- 1. 提醒检查 (基于原始消息内容) ---
         reminder_keywords = ["每日","每天","提醒","提醒我", "定时", "分钟后", "小时后", "计时", "闹钟", "通知我", "叫我", "提醒一下", "倒计时", "稍后提醒", "稍后通知", "提醒时间", "设置提醒", "喊我"]
-        if ENABLE_REMINDERS and any(keyword in original_content for keyword in reminder_keywords):
+        # 客户/领导会话不走"提醒我"解析：领导说"提醒大家开会"是任务，交给智能体
+        if (ENABLE_REMINDERS and not assistant_integration.bypass_legacy_features(username)
+                and any(keyword in original_content for keyword in reminder_keywords)):
             logger.info(f"检测到可能的提醒请求，用户 {username}: {original_content}")
             # 尝试解析并设置提醒
             reminder_set = try_parse_and_set_reminder(original_content, username)
@@ -2525,7 +2544,8 @@ def check_inactive_users():
         with queue_lock:
             for username, user_data in user_queues.items():
                 last_time = user_data.get('last_message_time', 0)
-                if current_time - last_time > QUEUE_WAITING_TIME and can_send_messages and not is_sending_message: 
+                wait_s = assistant_integration.wait_seconds(username, QUEUE_WAITING_TIME)
+                if current_time - last_time > wait_s and can_send_messages and not is_sending_message: 
                     inactive_users.append(username)
 
         for username in inactive_users:
@@ -2545,6 +2565,13 @@ def process_user_messages(user_id):
         messages = user_data['messages']
         sender_name = user_data['sender_name']
         username = user_data['username'] # username 可能是群聊名或好友昵称
+
+    # 助理：客户走客服前台，领导走任务智能体；其它会话照旧
+    try:
+        if assistant_integration.handle_batch(user_id, messages):
+            return
+    except Exception as e:
+        logger.error(f"助理分派失败，回退到原聊天逻辑: {e}", exc_info=True)
 
     # 合并消息
     merged_message = ' '.join(messages)
@@ -4768,6 +4795,27 @@ def initialize_all_user_timers():
     logger.info("所有用户计时器已重新初始化")
 
 
+@contextlib.contextmanager
+def _assistant_sending_guard():
+    """助理发消息时和 bot 自己的 send_reply 互斥（共用 is_sending_message 标志）。"""
+    global is_sending_message
+    start = time.time()
+    while is_sending_message and time.time() - start < 30:
+        time.sleep(0.3)
+    is_sending_message = True
+    try:
+        yield
+    finally:
+        is_sending_message = False
+
+
+def _assistant_llm_factory():
+    """智能体用的模型：沿用 Chat 模型的地址与 Key，AGENT_MODEL 可单独指定模型名。"""
+    model = (get_dynamic_config('AGENT_MODEL', '') or '').strip() or MODEL
+    client = OpenAI(api_key=DEEPSEEK_API_KEY, base_url=DEEPSEEK_BASE_URL, timeout=120)
+    return client, model
+
+
 def main():
     try:
         # --- 启动前检查 ---
@@ -4839,6 +4887,18 @@ def main():
                 logger.error(f"\033[31m添加监听用户{user_name}失败，请确保您在用户列表填写的微信昵称/备注与实际完全匹配，并且不要包含表情符号和特殊符号，注意填写的不是自己登录的微信昵称!\033[0m")
                 exit(1)
         logger.info("监听用户添加完成")
+
+        # 助理框架（客服前台 + 领导任务智能体），ASSISTANT_ENABLE = False 时什么都不做
+        try:
+            assistant_integration.setup(
+                wx=wx,
+                get_config=get_dynamic_config,
+                user_names=user_names,
+                add_listen=lambda n: bool(wx.AddListenChat(nickname=n, callback=message_listener)),
+                sending_guard=_assistant_sending_guard,
+                llm_factory=_assistant_llm_factory)
+        except Exception as e:
+            logger.error(f"助理框架启动失败（不影响原有功能）: {e}", exc_info=True)
 
         # 挂上防撤回（镜像 + 媒体备份，纯读库、只写自己的镜像目录，不驱动界面）
         # 默认值写在这里而不是引用全局：老用户的 config.py 里没有这些新键，

@@ -12,3 +12,4 @@ include CHANGELOG.md
 include requirements.txt
 include DEPENDENCIES.txt
 include LICENSE_COMPLIANCE.md
+recursive-include assistant *.py *.md

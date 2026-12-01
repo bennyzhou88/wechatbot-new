@@ -3631,6 +3631,13 @@ def validate_config():
         # 尝试解析当前配置
         current_config = parse_config()
         default_config = get_default_config()
+        # 工作助理的新配置项：老 config.py 里没有时自动补上（默认关闭）
+        try:
+            from assistant.settings import DEFAULTS as _assistant_defaults
+            for _k, _v in _assistant_defaults.items():
+                default_config.setdefault(_k, _v)
+        except Exception as _e:
+            print(f"读取助理默认配置失败: {_e}")
         
         # 记录缺少的配置项
         missing_keys = []

@@ -1,0 +1,111 @@
+# -*- coding: utf-8 -*-
+"""配置读取。
+
+所有新配置都有默认值：老用户的 config.py 里没有这些键也能启动。
+bot.py 在 setup 时把自己的 get_dynamic_config 传进来，这样在配置页改完
+不用重启就能生效；单元测试里直接用字典覆盖。
+"""
+import os
+
+DEFAULTS = {
+    # 总开关：关掉时所有钩子放行，行为与原版完全一致
+    'ASSISTANT_ENABLE': False,
+
+    # ---- 身份 ----
+    # 领导：微信昵称或备注（与会话列表里显示的一致）
+    'LEADER_LIST': [],
+    # 转人工通知发到哪个会话（可以是自己的小号、同事、或一个工作群）
+    'OWNER_NOTIFY_TARGET': '文件传输助手',
+
+    # ---- 客服前台 ----
+    # 已有的老客户（微信备注/昵称），启动时就纳入客服；新客户靠自动发现
+    'CUSTOMER_LIST': [],
+    # 自动发现新的私聊会话（新加的好友、不在名单里的老客户）并纳入客服
+    'CUSTOMER_AUTO_DISCOVER': True,
+    # 不当作客户处理的私聊（家人、朋友……），按昵称/备注
+    'CUSTOMER_IGNORE_LIST': [],
+    # 新好友打招呼
+    'CUSTOMER_GREETING': '您好，很高兴认识您～有什么需要直接留言就好，我看到后马上回复您。',
+    # 客户来消息时的应答，随机挑一句
+    'CUSTOMER_ACK_MESSAGES': ['在的，请稍等～', '您好，在的，我看一下马上回复您', '收到，请稍等一下'],
+    # 同一个客户多少分钟内只应答一次（避免每句话都回"请稍等"）
+    'CUSTOMER_ACK_COOLDOWN_MINUTES': 30,
+    # 真人刚在这个会话里回过消息，多少分钟内机器人不插嘴
+    'CUSTOMER_HUMAN_ACTIVE_MINUTES': 30,
+    # 客户停止输入多少秒后才处理（客户常把一句话拆成几段发）
+    'CUSTOMER_MERGE_WAIT_SECONDS': 10,
+    # 新会话扫描间隔（秒）
+    'DISCOVERY_SCAN_INTERVAL': 15,
+
+    # ---- 领导任务 ----
+    # 领导停止输入多少秒后才开始干活（领导常连发几条指示 + 转发订单）
+    'LEADER_MERGE_WAIT_SECONDS': 20,
+    # 智能体用的模型，留空 = 用 Chat 模型（MODEL）。必须支持 tool calling（function calling）
+    'AGENT_MODEL': '',
+    # 智能体一次任务最多调用多少轮工具
+    'AGENT_MAX_STEPS': 12,
+    # 智能体记住和每位领导最近多少轮对话
+    'AGENT_HISTORY_TURNS': 10,
+    # 发给第三方（领导以外的人）之前必须先得到领导确认
+    'AGENT_CONFIRM_BEFORE_SEND_OTHERS': True,
+
+    # ---- 回复节奏 ----
+    # 回复前随机等多久（秒），模拟真人
+    'REPLY_DELAY_MIN_SECONDS': 3,
+    'REPLY_DELAY_MAX_SECONDS': 10,
+
+    # ---- 文件 ----
+    # 智能体的工作目录：模板库、生成的表格、日程文件都在这里
+    'ASSISTANT_WORK_DIR': 'workspace',
+}
+
+_getter = None
+_overrides = {}
+
+
+def configure(getter=None, overrides=None):
+    """getter(key, default) -> value；overrides 优先（测试用）。"""
+    global _getter, _overrides
+    _getter = getter
+    _overrides = dict(overrides or {})
+
+
+def get(key, default=None):
+    if default is None:
+        default = DEFAULTS.get(key)
+    if key in _overrides:
+        return _overrides[key]
+    if _getter is not None:
+        try:
+            return _getter(key, default)
+        except Exception:
+            return default
+    try:
+        import config  # noqa: WPS433
+        return getattr(config, key, default)
+    except Exception:
+        return default
+
+
+def get_list(key):
+    v = get(key)
+    if isinstance(v, str):
+        return [s.strip() for s in v.replace('，', ',').split(',') if s.strip()]
+    return list(v or [])
+
+
+def get_float(key):
+    try:
+        return float(get(key))
+    except (TypeError, ValueError):
+        return float(DEFAULTS[key])
+
+
+def work_dir(*parts):
+    base = get('ASSISTANT_WORK_DIR') or 'workspace'
+    if not os.path.isabs(base):
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        base = os.path.join(root, base)
+    path = os.path.join(base, *parts)
+    os.makedirs(path, exist_ok=True)
+    return path
