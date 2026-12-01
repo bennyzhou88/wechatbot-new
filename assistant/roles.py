@@ -44,7 +44,7 @@ class RoleBook:
             return OTHER
         if who in settings.get_list('CUSTOMER_IGNORE_LIST'):
             return OTHER
-        if who == settings.get('OWNER_NOTIFY_TARGET'):
+        if who in (settings.get('OWNER_NOTIFY_TARGET'), settings.get('CUSTOMER_FORWARD_TARGET')):
             return OTHER
         if who in self._customers or who in settings.get_list('CUSTOMER_LIST'):
             return CUSTOMER

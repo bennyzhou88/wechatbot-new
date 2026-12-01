@@ -75,8 +75,8 @@ class LeaderAgent:
             ('read_chat_history', '读某个会话（人或群）最近的聊天记录。', {
                 'contact': {'type': 'string', 'description': '微信备注/昵称/群名'},
                 'limit': {'type': 'integer', 'default': 50}}, ['contact'], self._t_history),
-            ('notify_owner', '给真人（账号主人）发一条提醒，比如需要人工处理的事。', {
-                'text': {'type': 'string'}}, ['text'], self._t_notify),
+            ('notify_owner', '给账号主人本人发提醒（可附文件），比如请他把 .ics 导入 WPS 日历、需要人工处理的事。', {
+                'text': {'type': 'string'}, 'file_path': {'type': 'string'}}, ['text'], self._t_notify),
             ('send_to_contact', '给领导以外的人发文字和/或文件。会先登记为待确认，领导确认后才发。', {
                 'contact': {'type': 'string'}, 'text': {'type': 'string'},
                 'file_path': {'type': 'string'}}, ['contact'], self._t_send_other),
@@ -119,11 +119,14 @@ class LeaderAgent:
         text = self.m.history(contact, int(limit or 50))
         return text or f'读不到「{contact}」的聊天记录（名字不对，或本地没有记录）。'
 
-    def _t_notify(self, ctx, text):
+    def _t_notify(self, ctx, text, file_path=None):
         target = settings.get('OWNER_NOTIFY_TARGET')
         if not target:
             return '没有配置 OWNER_NOTIFY_TARGET'
-        self.m.send_text(target, f'【领导 {ctx.leader} 的任务】{text}')
+        fp = ctx.resolve_file(file_path) if file_path else None
+        self.m.send_text(target, f'【{ctx.leader} 交代的任务】{text}')
+        if fp:
+            self.m.send_file(target, fp)
         return '已通知'
 
     def _do_send_other(self, contact, text, file_path):

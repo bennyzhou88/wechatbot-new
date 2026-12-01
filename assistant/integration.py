@@ -6,11 +6,12 @@ bot.py 的原有行为不变。
 """
 import logging
 import os
+import re
 import shutil
 import threading
 
 from . import roles, settings
-from .customer import CustomerDesk
+from .customer import CustomerDesk, strip_timestamp
 from .discovery import SessionWatcher
 
 log = logging.getLogger('assistant')
@@ -107,10 +108,12 @@ def setup(wx, get_config, user_names, add_listen, sending_guard, llm_factory):
     _S = _State(wx, m, user_names, add_listen, llm_factory)
 
     leaders = settings.get_list('LEADER_LIST')
-    for name in leaders:
+    forward = settings.get('CUSTOMER_FORWARD_TARGET')
+    for name in leaders + ([forward] if forward and forward not in leaders else []):
         if name not in user_names and add_listen(name):
             user_names.append(name)
-    log.info('[助理] 已启用。领导：%s；转人工通知 → %s', leaders or '（未配置）',
+    log.info('[助理] 已启用。领导：%s；客户消息转给：%s；给本人的提醒 → %s',
+             leaders or '（未配置）', forward or settings.get('OWNER_NOTIFY_TARGET'),
              settings.get('OWNER_NOTIFY_TARGET'))
 
     # 明确登记的老客户（CUSTOMER_LIST）也纳入监听；LISTEN_LIST 里原有的
@@ -142,25 +145,67 @@ def enabled():
     return _S is not None and bool(settings.get('ASSISTANT_ENABLE'))
 
 
+RELAYER = 'relayer'   # 负责答复客户、但不在领导名单里的同事：只认「#编号 回复」
+
+
 def role_of(who, is_group=False):
     if not enabled():
         return roles.OTHER
-    return _S.roles.role_of(who, is_group)
+    r = _S.roles.role_of(who, is_group)
+    if r == roles.OTHER and not is_group and who and who == settings.get('CUSTOMER_FORWARD_TARGET'):
+        return RELAYER
+    return r
 
 
-def wait_seconds(who, default):
-    """消息合并等待时间：客户/领导各自可配，其它会话用原来的 QUEUE_WAITING_TIME。"""
+# ---------------------------------------------------------------- 同事答复转给客户
+_RELAY_RE = re.compile(r'^[#＃](\d+)\s*[:：,，]?\s*(.*)$', re.S)
+_QUOTE_RE = re.compile(r'^\[引用<(.*?)>消息\]:\s*(.*)$', re.S)
+_TICKET_IN_NOTE = re.compile(r'【[#＃](\d+)\s')
+
+
+def parse_relay(message):
+    """「#3 内容」或引用一条「【#3 客户：xx】」转发后回复 → (3, 内容)；不是则 None。"""
+    text = strip_timestamp(message)
+    m = _QUOTE_RE.match(text)
+    if m:
+        t = _TICKET_IN_NOTE.search(m.group(1))
+        if t:
+            return int(t.group(1)), m.group(2).strip()
+        return None
+    m = _RELAY_RE.match(text)
+    if m:
+        return int(m.group(1)), m.group(2).strip()
+    return None
+
+
+def split_relays(messages):
+    relays, rest = [], []
+    for msg in messages:
+        r = parse_relay(msg)
+        (relays if r else rest).append(r or msg)
+    return relays, rest
+
+
+def wait_seconds(who, default, messages=None):
+    """消息合并等待时间：客户/领导各自可配，其它会话用原来的 QUEUE_WAITING_TIME。
+
+    领导/同事这批消息全是「#编号 回复」时只等 RELAY_WAIT_SECONDS，尽快转给客户。
+    """
     r = role_of(who)
     if r == roles.CUSTOMER:
         return settings.get_float('CUSTOMER_MERGE_WAIT_SECONDS')
-    if r == roles.LEADER:
+    if r in (roles.LEADER, RELAYER):
+        if messages and all(parse_relay(m) for m in messages):
+            return settings.get_float('RELAY_WAIT_SECONDS')
+        if r == RELAYER:
+            return settings.get_float('RELAY_WAIT_SECONDS')
         return settings.get_float('LEADER_MERGE_WAIT_SECONDS')
     return default
 
 
 def bypass_legacy_features(who):
     """客户/领导会话不走原来的提醒解析、表情包等"陪聊"功能。"""
-    return role_of(who) in (roles.CUSTOMER, roles.LEADER)
+    return role_of(who) in (roles.CUSTOMER, roles.LEADER, RELAYER)
 
 
 def on_self_message(who, text):
@@ -205,7 +250,7 @@ def handle_batch(who, messages):
     if not enabled():
         return False
     r = role_of(who)
-    if r not in (roles.CUSTOMER, roles.LEADER):
+    if r not in (roles.CUSTOMER, roles.LEADER, RELAYER):
         return False
     # 放到独立线程：智能体一次任务可能要几十秒，客服应答也有随机延迟，
     # 不能卡住 bot 处理其他人消息的那个线程
@@ -221,7 +266,19 @@ def _run_batch(who, r, messages):
         except Exception as e:
             log.error('[助理] 客服处理 %s 失败：%s', who, e, exc_info=True)
         return
+    rest = messages
+    if r in (roles.LEADER, RELAYER):
+        relays, rest = split_relays(messages)
+        if relays:
+            _do_relays(who, relays)
+        if r == RELAYER:
+            if rest:
+                log.info('[助理] %s 的消息不是「#编号 回复」格式，不处理：%s', who, rest[0][:60])
+            return
+        if not rest:
+            return
     if r == roles.LEADER:
+        messages = rest
         try:
             agent = _S.agent()
             agent.allowed_files.update(_pending_files)
@@ -235,12 +292,25 @@ def _run_batch(who, r, messages):
                 _S.m.send_text(target, f'【助理出错】领导 {who} 的任务没处理成功：{e}')
 
 
+def _do_relays(who, relays):
+    results = []
+    for ticket, text in relays:
+        try:
+            ok, note = _S.desk.relay(ticket, text)
+        except Exception as e:
+            ok, note = False, f'转给 #{ticket} 出错：{e}'
+        log.info('[助理] 转发答复 #%s：%s', ticket, note)
+        results.append(note)
+    # 成功的只回一句简短回执；有失败的一定要说清楚
+    _S.m.send_text(who, '\n'.join(results))
+
+
 def _on_new_chat(username, nickname, brand_new):
     """会话列表里出现了没在监听的私聊。"""
     name = nickname or username
     if name in settings.get_list('CUSTOMER_IGNORE_LIST') or name in settings.get_list('LEADER_LIST'):
         return
-    if name == settings.get('OWNER_NOTIFY_TARGET'):
+    if name in (settings.get('OWNER_NOTIFY_TARGET'), settings.get('CUSTOMER_FORWARD_TARGET')):
         return
     history = _S.m.history(name, 10)
     last = history.strip().splitlines()[-1] if history.strip() else ''

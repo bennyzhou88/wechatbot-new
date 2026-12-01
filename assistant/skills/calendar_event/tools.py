@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
-"""日程：生成 .ics 文件 + 文字摘要。
+"""日程：生成 .ics（iCal）文件 + 文字摘要。
 
-后端目前只有 ics（通用日历文件）。以后接 WPS 365 开放平台或其它日历时，
-在这里加一个后端，create_calendar_event 按配置 CALENDAR_BACKEND 分发即可。
+WPS 个人版日历没有开放接口，但支持导入 iCal 文件，所以 .ics 就是交付物：
+发给领导/参与人，各自导入 WPS 日历或手机日历。
 """
 import datetime as dt
 import os

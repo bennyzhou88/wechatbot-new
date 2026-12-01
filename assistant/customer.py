@@ -4,8 +4,11 @@
 规则（按你的业务定的，先简单、可预期）：
   1. 新好友 → 发一句打招呼（每人只发一次）。
   2. 客户来消息 → 冷却期内只回一次"在的，请稍等"之类的应答。
-  3. 真人（你）刚在这个会话里回过消息 → 机器人不插嘴，也不重复通知。
-  4. 每批消息都转给 OWNER_NOTIFY_TARGET，让真人接手具体业务。
+  3. 真人（你本人，或同事通过机器人转发了答复）刚接手 → 机器人不再回应答语，
+     但客户的后续消息仍然转给同事。
+  4. 每批消息都转给 OWNER_NOTIFY_TARGET（负责答复的同事），带上客户编号。
+  5. 同事回「#编号 内容」或引用那条转发回复 → relay() 原样转给客户，
+     并视为真人已接手（机器人在这个会话里暂停应答）。
 
 具体业务答复以后可以做成技能（比如常见问题自动答），在 handle() 里扩展。
 """
@@ -47,9 +50,43 @@ class CustomerDesk:
                 data = json.load(f)
         except Exception:
             data = {}
-        for k in ('greeted', 'last_ack', 'last_human'):
+        for k in ('greeted', 'last_ack', 'last_human', 'tickets'):
             data.setdefault(k, {})
+        data.setdefault('next_ticket', 1)
         return data
+
+    # ------------------------------------------------------------ 客户编号
+    def ticket_for(self, who):
+        """每个客户一个固定编号（重启后不变）。返回 (编号, 是否新分配)。"""
+        with self._lock:
+            for tid, name in self._state['tickets'].items():
+                if name == who:
+                    return int(tid), False
+            tid = int(self._state['next_ticket'])
+            self._state['tickets'][str(tid)] = who
+            self._state['next_ticket'] = tid + 1
+            self._save()
+            return tid, True
+
+    def customer_of(self, ticket):
+        return self._state['tickets'].get(str(ticket))
+
+    def relay(self, ticket, text):
+        """把同事的答复转给客户。返回 (成功?, 给同事看的说明)。"""
+        who = self.customer_of(ticket)
+        if not who:
+            return False, f'找不到客户 #{ticket}，请核对编号。'
+        text = (text or '').strip()
+        if not text:
+            return False, f'#{ticket} 后面没有内容，没有转发。'
+        # 同事已接手：先标记，机器人不再自动应答
+        with self._lock:
+            self._state['last_human'][who] = self.clock()
+            self._save()
+        ok = self._send(who, text)
+        if ok is False:
+            return False, f'转给 {who}（#{ticket}）失败，请人工处理。'
+        return True, f'已转给 {who}（#{ticket}）'
 
     def _save(self):
         try:
@@ -84,8 +121,9 @@ class CustomerDesk:
         return self.clock() - last < settings.get_float('CUSTOMER_HUMAN_ACTIVE_MINUTES') * 60
 
     # ------------------------------------------------------------ 主流程
-    def _send(self, who, text):
-        humanize.sleep_before_reply(text, sleeper=self.sleeper)
+    def _send(self, who, text, delay=True):
+        if delay:
+            humanize.sleep_before_reply(text, sleeper=self.sleeper)
         self.record_bot_send(who, text)
         return self.m.send_text(who, text)
 
@@ -94,12 +132,11 @@ class CustomerDesk:
         actions = []
         texts = [strip_timestamp(x) for x in messages if strip_timestamp(x)]
 
-        if self.human_active(who):
-            actions.append('skip:human_active')
-            return actions
-
         now = self.clock()
-        if is_new_friend and not self._state['greeted'].get(who):
+        if self.human_active(who):
+            # 真人（你本人或答复的同事）刚接手：不再回"请稍等"，但消息照样转给同事，免得漏看
+            actions.append('skip_ack:human_active')
+        elif is_new_friend and not self._state['greeted'].get(who):
             greeting = settings.get('CUSTOMER_GREETING')
             if greeting and self._send(who, greeting) is not False:
                 with self._lock:
@@ -117,11 +154,14 @@ class CustomerDesk:
                         self._save()
                     actions.append('ack')
 
-        target = settings.get('OWNER_NOTIFY_TARGET')
+        target = settings.get('CUSTOMER_FORWARD_TARGET') or settings.get('OWNER_NOTIFY_TARGET')
         if target and target != who:
-            head = '【新好友】' if is_new_friend else '【客户消息】'
+            tid, first = self.ticket_for(who)
+            kind = '新好友' if is_new_friend else '客户'
             body = '\n'.join(texts) if texts else (history or '（无文字内容）')
-            note = f"{head}{who}：\n{body}\n——请尽快回复，机器人只回了应答语。"
+            note = f"【#{tid} {kind}：{who}】\n{body}"
+            if first:
+                note += f"\n（回复「#{tid} 内容」或引用这条消息回复，我会转给{who}）"
             self.m.send_text(target, note)
             actions.append('notify')
         return actions

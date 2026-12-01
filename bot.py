@@ -2544,7 +2544,8 @@ def check_inactive_users():
         with queue_lock:
             for username, user_data in user_queues.items():
                 last_time = user_data.get('last_message_time', 0)
-                wait_s = assistant_integration.wait_seconds(username, QUEUE_WAITING_TIME)
+                wait_s = assistant_integration.wait_seconds(username, QUEUE_WAITING_TIME,
+                                                             user_data.get('messages'))
                 if current_time - last_time > wait_s and can_send_messages and not is_sending_message: 
                     inactive_users.append(username)
 

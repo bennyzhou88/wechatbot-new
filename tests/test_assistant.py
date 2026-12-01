@@ -130,7 +130,7 @@ def test_customer_bot_silent_when_human_replies(tmp_path):
     assert desk.on_self_message('客户A', '这款现在有货，198 一件') is True
     clock.t += 31 * 60   # 应答冷却已过，但真人刚聊过（30 分钟内算活跃）……
     clock.t -= 2 * 60
-    assert desk.handle('客户A', ['好的，那我要两件']) == ['skip:human_active']
+    assert desk.handle('客户A', ['好的，那我要两件']) == ['skip_ack:human_active', 'notify']
 
 
 def test_customer_state_persists(tmp_path):
@@ -364,21 +364,45 @@ class FakeWx:
         return who, '[12-01 10:00] %s：你好，想问下价格' % who
 
 
-def test_integration_end_to_end(tmp_path, monkeypatch):
+def _setup_integration(tmp_path, monkeypatch, cfg_extra=None, llm=None):
     import contextlib
-    import threading
     from assistant import integration, humanize
 
     monkeypatch.setattr(humanize, 'reply_delay', lambda text='', rng=None: 0)
     cfg = {'ASSISTANT_ENABLE': True, 'LEADER_LIST': ['王总'], 'CUSTOMER_AUTO_DISCOVER': False,
-           'ASSISTANT_WORK_DIR': str(tmp_path / 'ws'), 'OWNER_NOTIFY_TARGET': '文件传输助手'}
+           'ASSISTANT_WORK_DIR': str(tmp_path / 'ws'), 'OWNER_NOTIFY_TARGET': '文件传输助手',
+           'CUSTOMER_FORWARD_TARGET': '王总'}
+    cfg.update(cfg_extra or {})
     wx = FakeWx()
     user_names = ['老朋友']
-    llm = ScriptedLLM(['收到，马上整理。'])
     integration.setup(wx, lambda k, d=None: cfg.get(k, settings.DEFAULTS.get(k, d)), user_names,
                       add_listen=lambda n: wx.listening.append(n) or True,
                       sending_guard=contextlib.nullcontext,
-                      llm_factory=lambda: (llm, 'test-model'))
+                      llm_factory=lambda: (llm or ScriptedLLM([]), 'test-model'))
+    return integration, wx, user_names
+
+
+def _join_new_threads(before):
+    import threading
+    for t in set(threading.enumerate()) - before:
+        t.join(5)
+
+
+def test_parse_relay():
+    from assistant.integration import parse_relay
+    assert parse_relay('[2026-12-01 Tuesday 10:00:00] #3 有货，198一件') == (3, '有货，198一件')
+    assert parse_relay('＃12：明天发货') == (12, '明天发货')
+    assert parse_relay('#3\n第一行\n第二行') == (3, '第一行\n第二行')
+    assert parse_relay('[引用<【#7 客户：张三】\n在吗>消息]: 在的，您说') == (7, '在的，您说')
+    assert parse_relay('[引用<随便一条 #7 号订单>消息]: 好的') is None   # 引用的不是转发通知
+    assert parse_relay('把今天的订单整理一下') is None
+    assert parse_relay('3号那单怎么样了') is None
+
+
+def test_integration_end_to_end(tmp_path, monkeypatch):
+    import threading
+    llm = ScriptedLLM(['收到，马上整理。'])
+    integration, wx, user_names = _setup_integration(tmp_path, monkeypatch, llm=llm)
     assert '王总' in user_names and '王总' in wx.listening
 
     # 原名单里的人：仍走原逻辑
@@ -386,17 +410,63 @@ def test_integration_end_to_end(tmp_path, monkeypatch):
     assert integration.handle_batch('老朋友', ['hi']) is False
     assert integration.wait_seconds('老朋友', 7) == 7
 
-    # 新好友出现 → 开始监听、打招呼、通知真人
+    # 新好友出现 → 开始监听、打招呼、转给同事（带编号）
     integration._on_new_chat('wxid_x', '新客户', True)
     assert '新客户' in user_names and integration.role_of('新客户') == roles.CUSTOMER
     assert wx.sent[0][0] == '新客户' and '很高兴认识您' in wx.sent[0][1]
-    assert wx.sent[1][0] == '文件传输助手' and '【新好友】新客户' in wx.sent[1][1]
+    assert wx.sent[1][0] == '王总' and wx.sent[1][1].startswith('【#1 新好友：新客户】')
+    assert '回复「#1 内容」' in wx.sent[1][1]
     assert integration.wait_seconds('新客户', 7) == 10
 
-    # 领导的任务：在独立线程里交给智能体
+    # 同事的答复：只等 3 秒，转给客户，并回执
+    assert integration.wait_seconds('王总', 7, ['#1 有货的']) == 3
+    assert integration.wait_seconds('王总', 7, ['#1 有货的', '另外把订单整理下']) == 20
+    wx.sent.clear()
     before = set(threading.enumerate())
-    assert integration.handle_batch('王总', ['把今天的订单整理一下']) is True
-    for t in set(threading.enumerate()) - before:
-        t.join(5)
+    assert integration.handle_batch('王总', ['[2026-12-01 Tuesday 10:01:00] #1 有货的，198一件',
+                                            '把今天的订单整理一下']) is True
+    _join_new_threads(before)
+    assert wx.sent[0] == ('新客户', '有货的，198一件')
+    assert wx.sent[1] == ('王总', '已转给 新客户（#1）')
+    # 剩下的那条交给智能体
     assert ('王总', '收到，马上整理。') in wx.sent
+    assert llm.calls[0]['messages'][-1]['content'] == '把今天的订单整理一下'
+
+    # 同事接手后，客户再来消息：机器人不再回"请稍等"，但仍转给同事
+    wx.sent.clear()
+    integration._S.desk.handle('新客户', ['那我要两件'])
+    assert [w for w, _ in wx.sent] == ['王总']
+    assert '【#1 客户：新客户】' in wx.sent[0][1] and '回复「#1' not in wx.sent[0][1]
+
+    # 编号不存在：明确告诉同事
+    wx.sent.clear()
+    before = set(threading.enumerate())
+    integration.handle_batch('王总', ['#99 你好'])
+    _join_new_threads(before)
+    assert wx.sent == [('王总', '找不到客户 #99，请核对编号。')]
     integration._S = None
+
+
+def test_forward_target_not_leader_only_relays(tmp_path, monkeypatch):
+    import threading
+    integration, wx, user_names = _setup_integration(
+        tmp_path, monkeypatch, {'LEADER_LIST': [], 'CUSTOMER_FORWARD_TARGET': '客服主管'})
+    assert '客服主管' in user_names
+    assert integration.role_of('客服主管') == integration.RELAYER
+    integration._on_new_chat('wxid_y', '客户B', False)
+    wx.sent.clear()
+    before = set(threading.enumerate())
+    integration.handle_batch('客服主管', ['#1 您好，已安排', '今天中午吃啥'])
+    _join_new_threads(before)
+    assert wx.sent == [('客户B', '您好，已安排'), ('客服主管', '已转给 客户B（#1）')]
+    integration._S = None
+
+
+def test_ticket_ids_are_stable(tmp_path):
+    clock = Clock()
+    m, desk = _desk(tmp_path, clock)
+    assert desk.ticket_for('A') == (1, True)
+    assert desk.ticket_for('B') == (2, True)
+    _m2, desk2 = _desk(tmp_path, clock)            # 重启后编号不变
+    assert desk2.ticket_for('A') == (1, False)
+    assert desk2.customer_of(2) == 'B'

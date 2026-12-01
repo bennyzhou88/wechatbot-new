@@ -217,7 +217,10 @@ FORUM_MAX_TOKEN = 1200
 ASSISTANT_ENABLE = False
 # 领导的微信备注/昵称：他们的消息交给任务智能体（整理订单表格、日程等）
 LEADER_LIST = []
-# 转人工通知发到哪个会话（自己的小号、同事、工作群都可以）
+# 客户消息转发给谁（负责答复客户的同事，填微信备注）。同事回「#编号 内容」
+# 或引用那条转发回复，机器人会转给对应客户。留空 = 发到 OWNER_NOTIFY_TARGET
+CUSTOMER_FORWARD_TARGET = ''
+# 给你本人的提醒（出错、请你导入日历等）
 OWNER_NOTIFY_TARGET = '文件传输助手'
 # 已有的老客户（启动时就纳入客服）；新客户靠自动发现
 CUSTOMER_LIST = []
@@ -237,6 +240,8 @@ CUSTOMER_HUMAN_ACTIVE_MINUTES = 30
 CUSTOMER_MERGE_WAIT_SECONDS = 10
 # 领导停止输入多少秒后再开始干活
 LEADER_MERGE_WAIT_SECONDS = 20
+# 领导这批消息全是「#编号 回复」时只等这么久，尽快转给客户
+RELAY_WAIT_SECONDS = 3
 # 回复前的随机延迟（秒），再按字数加一点打字时间（最多 +8 秒）
 REPLY_DELAY_MIN_SECONDS = 3
 REPLY_DELAY_MAX_SECONDS = 10
