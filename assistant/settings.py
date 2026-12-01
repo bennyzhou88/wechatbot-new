@@ -33,14 +33,21 @@ DEFAULTS = {
     'CUSTOMER_GREETING': '您好，很高兴认识您～有什么需要直接留言就好，我看到后马上回复您。',
     # 客户来消息时的应答，随机挑一句
     'CUSTOMER_ACK_MESSAGES': ['在的，请稍等～', '您好，在的，我看一下马上回复您', '收到，请稍等一下'],
+    # 应答时间：从客户发第一条消息算起，在这两个数之间随机（秒）。不受"打完字再处理"的等待影响
+    'CUSTOMER_ACK_DELAY_MIN_SECONDS': 10,
+    'CUSTOMER_ACK_DELAY_MAX_SECONDS': 25,
+    # 转给值班同事时，第一次附上多少天内的聊天记录（之后只转新消息）
+    'CUSTOMER_FORWARD_HISTORY_DAYS': 5,
+    # 一次最多把多少张图片/文件原件转给同事（再多的只写文字说明）
+    'CUSTOMER_FORWARD_MAX_MEDIA': 9,
     # 同一个客户多少分钟内只应答一次（避免每句话都回"请稍等"）
     'CUSTOMER_ACK_COOLDOWN_MINUTES': 30,
     # 真人刚在这个会话里回过消息，多少分钟内机器人不插嘴
     'CUSTOMER_HUMAN_ACTIVE_MINUTES': 30,
     # 客户停止输入多少秒后才处理（客户常把一句话拆成几段发）
     'CUSTOMER_MERGE_WAIT_SECONDS': 10,
-    # 新会话扫描间隔（秒）
-    'DISCOVERY_SCAN_INTERVAL': 15,
+    # 新会话扫描间隔（秒）。新客户的应答要算上这段发现时间，太长就保证不了 25 秒内回
+    'DISCOVERY_SCAN_INTERVAL': 5,
 
     # ---- 领导任务 ----
     # 领导停止输入多少秒后才开始干活（领导常连发几条指示 + 转发订单）
@@ -56,8 +63,24 @@ DEFAULTS = {
     # 发给第三方（领导以外的人）之前必须先得到领导确认
     'AGENT_CONFIRM_BEFORE_SEND_OTHERS': True,
 
+    # ---- WorkBuddy（腾讯 codebuddy 命令行）：做 PPT、图片、复杂文件处理等重型任务 ----
+    # 需要先安装并登录：npm install -g @tencent-ai/codebuddy-code，再运行一次 codebuddy 登录
+    'WORKBUDDY_ENABLE': False,
+    # codebuddy 命令或完整路径，留空自动查找
+    'WORKBUDDY_COMMAND': '',
+    # 用哪个模型，留空 = WorkBuddy 默认。可选值见 codebuddy --help 里的 --model
+    'WORKBUDDY_MODEL': '',
+    # 一个任务最长多少秒，超时强制停止
+    'WORKBUDDY_TIMEOUT_SECONDS': 900,
+    # 放行给 WorkBuddy 的工具（只能读写自己任务目录里的文件）。
+    # 加上 Bash 它才能运行程序（比如用 Python 生成 PPT），等于允许它在电脑上执行任意命令，请自己权衡。
+    'WORKBUDDY_ALLOWED_TOOLS': ['Read', 'Write', 'Edit', 'Glob', 'Grep'],
+    # True = 跳过所有确认（--dangerously-skip-permissions），它能随意读写文件、执行命令、上网。
+    # 只在你清楚风险、且任务内容可信时打开
+    'WORKBUDDY_SKIP_PERMISSIONS': False,
+
     # ---- 回复节奏 ----
-    # 回复前随机等多久（秒），模拟真人
+    # 同事答复转给客户前随机等多久（秒），模拟真人（客户应答的时间见 CUSTOMER_ACK_DELAY_*）
     'REPLY_DELAY_MIN_SECONDS': 3,
     'REPLY_DELAY_MAX_SECONDS': 10,
 

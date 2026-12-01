@@ -1,0 +1,183 @@
+# -*- coding: utf-8 -*-
+"""调用 WorkBuddy（腾讯 codebuddy 命令行，非交互模式 `codebuddy -p`）做重型任务。
+
+设计要点：
+  * 每个任务一个独立目录 workspace/workbuddy/<任务号>/，输入文件复制进去，
+    codebuddy 就在这个目录里干活，产出的文件也放在这里；做完把新文件交给智能体发回去。
+  * 全局一次只跑一个任务（排队），避免多个任务同时操作电脑。
+  * 默认不开「跳过所有确认」：只放行 WORKBUDDY_ALLOWED_TOOLS 里列的工具。
+    需要它执行命令/操作浏览器时，由账号主人自己在配置里放开（风险自负）。
+  * 超时会把 codebuddy 及其子进程一起结束。
+
+需要先装好并登录：npm install -g @tencent-ai/codebuddy-code，然后运行一次 codebuddy 登录。
+"""
+import datetime as dt
+import logging
+import os
+import shutil
+import subprocess
+import sys
+import threading
+
+from . import settings
+
+log = logging.getLogger('assistant.workbuddy')
+
+_LOCK = threading.Lock()
+_waiting = 0
+_waiting_lock = threading.Lock()
+_seq = 0
+
+
+class WorkBuddyError(Exception):
+    pass
+
+
+def find_exe():
+    exe = settings.get('WORKBUDDY_COMMAND') or ''
+    if exe and os.path.exists(exe):
+        return exe
+    for name in ([exe] if exe else []) + ['codebuddy.cmd', 'codebuddy']:
+        p = shutil.which(name)
+        if p:
+            return p
+    return None
+
+
+def build_args(exe):
+    args = [exe, '-p']
+    if settings.get('WORKBUDDY_SKIP_PERMISSIONS'):
+        args.append('--dangerously-skip-permissions')
+    else:
+        tools = settings.get_list('WORKBUDDY_ALLOWED_TOOLS')
+        args += ['--permission-mode', 'acceptEdits']
+        if tools:
+            args += ['--allowedTools', ','.join(tools)]
+    model = str(settings.get('WORKBUDDY_MODEL') or '').strip()
+    if model:
+        args += ['--model', model]
+    return args
+
+
+def _kill_tree(proc):
+    try:
+        import psutil
+        parent = psutil.Process(proc.pid)
+        for ch in parent.children(recursive=True):
+            ch.kill()
+        parent.kill()
+        return
+    except Exception:
+        pass
+    if sys.platform == 'win32':
+        subprocess.call(['taskkill', '/PID', str(proc.pid), '/T', '/F'],
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    else:
+        proc.kill()
+
+
+def default_runner(args, prompt, cwd, timeout):
+    """真正启动 codebuddy。返回 (退出码, stdout, stderr)；超时抛 TimeoutError。"""
+    env = dict(os.environ, CODEBUDDY_SKIP_GIT_BASH_CHECK='1')
+    flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+    proc = subprocess.Popen(args, cwd=cwd, env=env, stdin=subprocess.PIPE,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=flags)
+    try:
+        out, err = proc.communicate(prompt.encode('utf-8'), timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill_tree(proc)
+        proc.communicate()
+        raise TimeoutError
+    return proc.returncode, out.decode('utf-8', 'replace'), err.decode('utf-8', 'replace')
+
+
+# 单元测试会替换成假的
+runner = default_runner
+
+
+def new_task_dir():
+    global _seq
+    _seq += 1
+    name = f'{dt.datetime.now():%Y%m%d_%H%M%S}_{_seq}'
+    return settings.work_dir('workbuddy', name)
+
+
+def _snapshot(d):
+    snap = {}
+    for root, _dirs, files in os.walk(d):
+        for f in files:
+            p = os.path.join(root, f)
+            try:
+                snap[p] = os.path.getmtime(p)
+            except OSError:
+                pass
+    return snap
+
+
+def busy():
+    """有任务在跑或在排队。"""
+    with _waiting_lock:
+        return _waiting > 0 or _LOCK.locked()
+
+
+def run_task(prompt, task_dir, input_files=(), on_queued=None):
+    """在 task_dir 里让 WorkBuddy 执行 prompt。
+
+    返回 {'text': 它的文字答复, 'files': [新生成或改动过的文件绝对路径]}。
+    出错抛 WorkBuddyError（消息是给人看的中文）。
+    """
+    if not settings.get('WORKBUDDY_ENABLE'):
+        raise WorkBuddyError('WorkBuddy 没有启用（配置 WORKBUDDY_ENABLE = True 后才能用）。')
+    exe = find_exe() if runner is default_runner else 'codebuddy'
+    if not exe:
+        raise WorkBuddyError('找不到 codebuddy 命令。请先安装：npm install -g @tencent-ai/codebuddy-code，'
+                             '再运行一次 codebuddy 登录。')
+    os.makedirs(task_dir, exist_ok=True)
+    for src in input_files:
+        dst = os.path.join(task_dir, os.path.basename(src))
+        if os.path.abspath(src) != os.path.abspath(dst):
+            shutil.copy2(src, dst)
+
+    full_prompt = (
+        f'{prompt.strip()}\n\n'
+        '【工作约定】\n'
+        f'- 你的工作目录是：{task_dir}\n'
+        '- 需要的输入文件都已经放在这个目录里。只在这个目录里读写文件，不要访问其他目录。\n'
+        '- 生成的成品文件（表格、PPT、图片等）都保存到这个目录里，文件名要能看出内容。\n'
+        '- 完成后用中文简短说明：做了什么、生成了哪些文件、有哪些不确定或需要人确认的地方。\n'
+    )
+    before = _snapshot(task_dir)
+    timeout = float(settings.get('WORKBUDDY_TIMEOUT_SECONDS') or 900)
+
+    global _waiting
+    with _waiting_lock:
+        ahead = _waiting + (1 if _LOCK.locked() else 0)
+        _waiting += 1
+    if ahead and on_queued:
+        try:
+            on_queued(ahead)
+        except Exception:
+            log.exception('排队通知失败')
+    with _LOCK:
+        with _waiting_lock:
+            _waiting -= 1
+        log.info('[助理] WorkBuddy 开始任务：%s', task_dir)
+        try:
+            code, out, err = runner(build_args(exe), full_prompt, task_dir, timeout)
+        except TimeoutError:
+            raise WorkBuddyError(f'WorkBuddy 超过 {int(timeout)} 秒还没做完，已经停止。'
+                                 f'可以把任务拆小一点再试。') from None
+        except OSError as e:
+            raise WorkBuddyError(f'启动 codebuddy 失败：{e}') from None
+
+    text = (out or '').strip()
+    if code != 0:
+        hint = (err or text)[-600:]
+        if 'Authentication required' in hint or '/login' in hint:
+            raise WorkBuddyError('WorkBuddy 没有登录。请在电脑上运行一次 codebuddy，用 /login 登录后再试。')
+        raise WorkBuddyError(f'WorkBuddy 执行失败（退出码 {code}）：{hint}')
+
+    after = _snapshot(task_dir)
+    files = sorted(p for p, m in after.items() if before.get(p) != m)
+    log.info('[助理] WorkBuddy 完成：%d 个新文件', len(files))
+    return {'text': text or '（WorkBuddy 没有文字输出）', 'files': files}

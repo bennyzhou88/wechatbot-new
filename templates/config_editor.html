@@ -169,7 +169,7 @@ a:hover { color: var(--vl-accent) !important; }
 - You should have received a copy of the GNU General Public License
 - along with WeChatBot.  If not, see <http://www.gnu.org/licenses/>.
 ------------------------------------------------------------------------>
-    <title>配置编辑器</title>
+    <title>{{ app_name }} v{{ app_version }}</title>
     <style>
         body {
             display: flex;
@@ -2200,6 +2200,35 @@ a:hover { color: var(--vl-accent) !important; }
                 }, 5000);
             }
 
+            // ---------------- 工作助理总开关：切换立即生效 ----------------
+            (function initAssistantSwitch() {
+                const sw = document.getElementById('assistantEnableSwitch');
+                if (!sw) return;
+                const status = document.getElementById('assistantEnableStatus');
+                sw.addEventListener('change', async () => {
+                    const want = sw.checked;
+                    status.classList.remove('error');
+                    status.textContent = '保存中…';
+                    try {
+                        const res = await fetch('/assistant_enable', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ enabled: want })
+                        });
+                        const data = await res.json().catch(() => ({}));
+                        if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+                        sw.checked = !!data.enabled;
+                        status.textContent = data.enabled
+                            ? '已打开：机器人运行中的话，几秒内开始接管客服和领导任务'
+                            : '已关闭：恢复原来的聊天机器人';
+                    } catch (err) {
+                        sw.checked = !want;
+                        status.classList.add('error');
+                        status.textContent = '保存失败：' + err.message;
+                    }
+                });
+            })();
+
             // ---------------- 值班同事：名单可保存、下拉单选、选完立即生效 ----------------
             (function initDutyColleague() {
                 const select = document.getElementById('dutySelect');
@@ -3968,7 +3997,7 @@ a:hover { color: var(--vl-accent) !important; }
     <button id="mobileMenuToggle">☰</button> 
 
     <div class="header-bar">
-        <div class="header-title"><h1>WeChatBot配置编辑器 v2.1.6- bot完全免费，倒卖死全家  目前已支持4.1.12.55版本微信</h1></div>
+        <div class="header-title"><h1>{{ app_name }} v{{ app_version }}</h1></div>
         <div class="buttons">
             <button id="botButton" class="nav-button">Start Bot</button>
             <button type="submit" form="configForm" id="saveConfigButton" class="nav-button" style="background-color: #4CAF50;">保存配置</button>
@@ -3997,7 +4026,7 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
         <nav class="sidebar">
             <ul>
                 <li><a href="#" data-target="section-user-list">用户列表</a></li>
-                <li><a href="#" data-target="section-duty-colleague">值班同事</a></li>
+                <li><a href="#" data-target="section-duty-colleague">工作助理 / 值班同事</a></li>
                 <li><a href="#" data-target="section-prompt-management">Prompt管理</a></li>
                 <li><a href="#" data-target="section-chat-model">Chat 模型配置</a></li>
                 <li><a href="#" data-target="section-image-recognition">图片/表情包识别</a></li>
@@ -4092,7 +4121,21 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
                 </div>
 
                 <div id="section-duty-colleague" class="content-panel">
-                    <h2>值班同事</h2>
+                    <h2>工作助理</h2>
+                    <div class="form-group">
+                        <div class="switch-item">
+                            <label for="assistantEnableSwitch"><b>工作助理总开关</b>（客服前台 + 领导任务）</label>
+                            <div class="switch"><label class="switch-label"><input type="checkbox" id="assistantEnableSwitch" name="ASSISTANT_ENABLE" {% if config.ASSISTANT_ENABLE %}checked{% endif %}><span class="slider round"></span></label></div>
+                        </div>
+                        <div id="assistantEnableStatus" class="duty-status" aria-live="polite"></div>
+                        <small>
+                            <b>打开</b>：客户来消息自动回"在的，请稍等"并转给值班同事，领导交代的任务由助理处理。<br>
+                            <b>关闭</b>：和原来的聊天机器人一样。<br>
+                            <b>切换立即生效</b>，机器人运行中也可以直接切换，不用点「保存配置」，也不用重启。
+                        </small>
+                    </div>
+
+                    <h3>值班同事</h3>
                     <div class="form-group">
                         <label for="dutySelect">当前值班同事（客户消息转发给他）:</label>
                         <div class="duty-row">

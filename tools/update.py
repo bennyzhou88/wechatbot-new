@@ -21,8 +21,8 @@ import time
 import urllib.request
 import zipfile
 
-REPO = 'bennyzhou88/wechatbot-new'
-BRANCH = 'claude/intelligent-darwin-x6npz4'
+REPO = 'bennyzhou88/wechatbot-work'
+BRANCH = 'main'
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # 用户数据：永不覆盖

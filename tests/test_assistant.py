@@ -6,6 +6,8 @@
 import json
 import os
 import sys
+import threading
+import time
 import types
 
 import pytest
@@ -91,8 +93,49 @@ def test_reply_delay_bounds():
 def _desk(tmp_path, clock):
     m = FakeMessenger()
     desk = CustomerDesk(m, clock=clock, sleeper=lambda s: None,
-                        state_path=str(tmp_path / 'state.json'))
+                        state_path=str(tmp_path / 'state.json'), scheduler=_now_scheduler)
     return m, desk
+
+
+_scheduled = []
+
+
+def _now_scheduler(delay, fn):
+    """测试用：记下延迟，立即执行应答。"""
+    _scheduled.append(delay)
+    return fn()
+
+
+def test_ack_delay_within_10_to_25_seconds(tmp_path):
+    import random
+    clock = Clock()
+    _m, desk = _desk(tmp_path, clock)
+    desk.rng = random.Random(7)
+    ds = [desk.ack_delay() for _ in range(500)]
+    assert 10 <= min(ds) and max(ds) <= 25 and max(ds) - min(ds) > 10   # 有随机、不超 25 秒
+    # 新会话是扫描发现的：已经过去的时间要扣掉，总时长仍不超 25 秒
+    for lag in (5, 8, 30):
+        assert all(1 <= desk.ack_delay(lag) and desk.ack_delay(lag) <= max(1, 25 - lag)
+                   for _ in range(200))
+
+
+def test_ack_scheduled_once_for_split_messages(tmp_path):
+    """客户分几段发：第一条就排好应答，后面几段不重复排，也不等合并。"""
+    clock = Clock()
+    m = FakeMessenger()
+    timers = []
+    desk = CustomerDesk(m, clock=clock, state_path=str(tmp_path / 's.json'),
+                        scheduler=lambda d, fn: timers.append((d, fn)) or 'ack_scheduled')
+    assert desk.schedule_ack('客户A') == 'ack_scheduled'
+    desk.schedule_ack('客户A')
+    assert desk.handle('客户A', ['你好', '在吗']) == ['ack_scheduled', 'notify']
+    assert len(timers) == 1 and 10 <= timers[0][0] <= 25
+    assert timers[0][1]() == 'ack'                 # 到点发应答
+    assert m.sent[-1][0] == '客户A'
+    # 同事在等待期间已经接手：到点也不说话
+    desk.schedule_ack('客户B')
+    desk.on_self_message('客户B', '您好，这款有货')
+    assert timers[-1][1]() == 'skip_ack:human_active'
 
 
 def test_customer_ack_once_then_notify(tmp_path):
@@ -108,6 +151,64 @@ def test_customer_ack_once_then_notify(tmp_path):
     # 冷却期过了再应答
     clock.t += 31 * 60
     assert desk.handle('客户A', ['在吗'])[0] == 'ack'
+
+
+class MediaMessenger(FakeMessenger):
+    """带结构化聊天记录和附件的假微信。"""
+
+    def __init__(self, items):
+        super().__init__()
+        self.items = items
+        self.since = []
+
+    def recent_items(self, who, since_ts=0):
+        self.since.append(since_ts)
+        return [i for i in self.items if i['time'] > since_ts]
+
+    def media_file(self, who, item):
+        if item['kind'] == 'file':
+            return None                       # 模拟微信没下载
+        return f"C:/media/{item['local_id']}.jpg"
+
+
+def test_forward_includes_5_days_and_real_media(tmp_path):
+    clock = Clock(t=1_800_000_000.0)
+    day = 86400
+    t = clock.t
+    items = [
+        {'time': t - 6 * day, 'self': False, 'kind': 'text', 'text': '太早了不要', 'local_id': 1},
+        {'time': t - 4 * day, 'self': True, 'kind': 'text', 'text': '这款 198', 'local_id': 2},
+        {'time': t - 3 * day, 'self': True, 'kind': 'text', 'text': '在的，请稍等～', 'local_id': 3},
+        {'time': t - 60, 'self': False, 'kind': 'image', 'text': '', 'local_id': 4},
+        {'time': t - 50, 'self': False, 'kind': 'link', 'text': '[卡片] 新款沙发',
+         'url': 'https://example.com/a', 'local_id': 5},
+        {'time': t - 40, 'self': False, 'kind': 'file', 'text': '[文件] 报价.xlsx',
+         'file_name': '报价.xlsx', 'local_id': 6},
+        {'time': t - 30, 'self': False, 'kind': 'emotion', 'text': '[动画表情]', 'local_id': 7},
+        {'time': t - 20, 'self': False, 'kind': 'text', 'text': '在吗？', 'local_id': 8},
+    ]
+    m = MediaMessenger(items)
+    desk = CustomerDesk(m, clock=clock, state_path=str(tmp_path / 's.json'),
+                        scheduler=lambda d, fn: None)
+    desk.handle('思悦', ['在吗？'])
+    note = m.sent[0][2]
+    assert m.sent[0][0] == '文件传输助手'
+    assert '太早了不要' not in note and '我：这款 198' in note            # 5 天内、双方都有
+    assert '请稍等' not in note                                            # 机器人的应答不转
+    assert '思悦：[图片 ①，见下方]' in note and '思悦：[表情 ②，见下方]' in note
+    assert '[链接] 新款沙发 https://example.com/a' in note
+    assert '[文件 报价.xlsx，微信里还没下载' in note
+    assert note.endswith('（引用这条消息回复，我会转给思悦）') and '回复「#' not in note
+    assert [x[1:] for x in m.sent[1:]] == [('file', 'C:/media/4.jpg'), ('file', 'C:/media/7.jpg')]
+
+    # 客户接着发：只转新的，不再附历史，自己说的话也不转
+    m.sent.clear()
+    clock.t += 30
+    m.items.append({'time': clock.t - 5, 'self': True, 'kind': 'text', 'text': '有货', 'local_id': 9})
+    m.items.append({'time': clock.t - 1, 'self': False, 'kind': 'text', 'text': '要两件', 'local_id': 10})
+    desk.handle('思悦', ['要两件'])
+    assert m.sent == [('文件传输助手', 'text', '【#1 客户：思悦】\n[' +
+                       time.strftime('%m-%d %H:%M', time.localtime(clock.t - 1)) + '] 思悦：要两件')]
 
 
 def test_customer_new_friend_greeting_only_once(tmp_path):
@@ -379,6 +480,7 @@ def _setup_integration(tmp_path, monkeypatch, cfg_extra=None, llm=None):
                       add_listen=lambda n: wx.listening.append(n) or True,
                       sending_guard=contextlib.nullcontext,
                       llm_factory=lambda: (llm or ScriptedLLM([]), 'test-model'))
+    integration._S.desk.scheduler = lambda delay, fn: fn()    # 应答不真的等 10~25 秒
     return integration, wx, user_names
 
 
@@ -415,7 +517,7 @@ def test_integration_end_to_end(tmp_path, monkeypatch):
     assert '新客户' in user_names and integration.role_of('新客户') == roles.CUSTOMER
     assert wx.sent[0][0] == '新客户' and '很高兴认识您' in wx.sent[0][1]
     assert wx.sent[1][0] == '王总' and wx.sent[1][1].startswith('【#1 新好友：新客户】')
-    assert '回复「#1 内容」' in wx.sent[1][1]
+    assert '（引用这条消息回复，我会转给新客户）' in wx.sent[1][1] and '回复「#1' not in wx.sent[1][1]
     assert integration.wait_seconds('新客户', 7) == 10
 
     # 同事的答复：只等 3 秒，转给客户，并回执
@@ -511,3 +613,163 @@ def test_switch_duty_colleague_at_runtime(tmp_path, monkeypatch):
     _join_new_threads(before)
     assert ('客户C', '稍等我查一下') in wx.sent
     integration._S = None
+
+
+# ------------------------------------------------------------------ WorkBuddy 技能
+def _wb_tool():
+    from assistant.skills import load_skills
+    sk = {s.name: s for s in load_skills()}['workbuddy']
+    return {t['name']: t['handler'] for t in sk.tools}['workbuddy_task']
+
+
+def _wb_on(monkeypatch, tmp_path, runner, **extra):
+    from assistant import workbuddy
+    settings.configure(overrides={
+        'ASSISTANT_ENABLE': True, 'LEADER_LIST': ['王总'], 'WORKBUDDY_ENABLE': True,
+        'ASSISTANT_WORK_DIR': str(tmp_path / 'ws'), **extra})
+    monkeypatch.setattr(workbuddy, 'runner', runner)
+    return workbuddy
+
+
+def test_workbuddy_task_returns_new_files_and_allows_sending(tmp_path, monkeypatch):
+    calls = []
+
+    def fake(args, prompt, cwd, timeout):
+        calls.append((args, prompt, cwd))
+        with open(os.path.join(cwd, '产品介绍.pptx'), 'wb') as f:
+            f.write(b'ppt')
+        return 0, '做好了，共 5 页。', ''
+
+    _wb_on(monkeypatch, tmp_path, fake)
+    ctx = _ctx(tmp_path)
+    src = os.path.join(ctx.work_dir('inbox'), '资料.txt')
+    with open(src, 'w', encoding='utf-8') as f:
+        f.write('产品资料')
+    out = _wb_tool()(ctx, task='做一个 5 页的产品介绍 PPT', input_files=[src], title='产品介绍 PPT')
+
+    args, prompt, cwd = calls[0]
+    assert os.path.exists(os.path.join(cwd, '资料.txt'))           # 输入文件复制进任务目录
+    assert cwd in prompt and '只在这个目录里读写文件' in prompt
+    assert '--dangerously-skip-permissions' not in args             # 默认不跳过确认
+    assert '--allowedTools' in args and 'Bash' not in args[args.index('--allowedTools') + 1]
+    assert '产品介绍.pptx' in out and '资料.txt' not in out          # 只报告新文件
+    ppt = os.path.join(cwd, '产品介绍.pptx')
+    assert ctx.resolve_file(ppt) == ppt                             # 可以发给领导
+    assert ctx.messenger.sent[0][0] == '王总' and '正在处理' in ctx.messenger.sent[0][2]
+
+
+def test_workbuddy_errors_are_reported_not_raised(tmp_path, monkeypatch):
+    def need_login(args, prompt, cwd, timeout):
+        return 1, 'Authentication required. Please use /login command', ''
+
+    _wb_on(monkeypatch, tmp_path, need_login)
+    assert '没有登录' in _wb_tool()(_ctx(tmp_path), task='做图')
+
+    def slow(args, prompt, cwd, timeout):
+        raise TimeoutError
+
+    _wb_on(monkeypatch, tmp_path, slow, WORKBUDDY_TIMEOUT_SECONDS=5)
+    assert '超过 5 秒' in _wb_tool()(_ctx(tmp_path), task='做图')
+
+
+def test_workbuddy_disabled_and_sandboxed_inputs(tmp_path, monkeypatch):
+    wb = _wb_on(monkeypatch, tmp_path, lambda *a: (0, 'ok', ''), WORKBUDDY_ENABLE=False)
+    assert '没有启用' in _wb_tool()(_ctx(tmp_path), task='做图')
+    _wb_on(monkeypatch, tmp_path, lambda *a: (0, 'ok', ''))
+    secret = tmp_path / 'secret.txt'
+    secret.write_text('x', encoding='utf-8')
+    with pytest.raises(PermissionError):                 # 工作目录外的文件不能交给它
+        _wb_tool()(_ctx(tmp_path), task='看看', input_files=[str(secret)])
+    assert wb.build_args('cb')[:2] == ['cb', '-p']
+
+
+def test_workbuddy_runs_one_task_at_a_time(tmp_path, monkeypatch):
+    started, release, running, peak = threading.Event(), threading.Event(), [0], [0]
+
+    def fake(args, prompt, cwd, timeout):
+        running[0] += 1
+        peak[0] = max(peak[0], running[0])
+        started.set()
+        release.wait(5)
+        running[0] -= 1
+        return 0, 'ok', ''
+
+    wb = _wb_on(monkeypatch, tmp_path, fake)
+    queued = []
+    t1 = threading.Thread(target=wb.run_task, args=('a', str(tmp_path / 't1')))
+    t1.start()
+    started.wait(5)
+    t2 = threading.Thread(target=wb.run_task, args=('b', str(tmp_path / 't2')),
+                          kwargs={'on_queued': queued.append})
+    t2.start()
+    for _ in range(100):
+        if queued:
+            break
+        threading.Event().wait(0.02)
+    release.set()
+    t1.join(5)
+    t2.join(5)
+    assert queued == [1] and peak[0] == 1
+
+
+# ------------------------------------------------------------------ 语音转文字
+def _pb_len(field, payload):
+    def varint(v):
+        out = b''
+        while True:
+            b = v & 0x7F
+            v >>= 7
+            out += bytes([b | (0x80 if v else 0)])
+            if not v:
+                return out
+    return varint(field << 3 | 2) + varint(len(payload)) + payload
+
+
+def test_voice_transcript_from_packed_info():
+    wxbot = pytest.importorskip('wxbot')
+    text = '我明天应该有空，下午过来看货。'
+    inner = b'\x08\x02' + _pb_len(2, text.encode('utf-8'))
+    # 和真实库里的结构一样：08 05 10 01 2a <子消息> 58 00
+    packed = b'\x08\x05\x10\x01' + _pb_len(5, inner) + b'X\x00'
+    assert wxbot.voice_transcript(packed) == text
+    assert wxbot.voice_transcript(b'\x08\x01\x10\x04') == ''        # 没转写过
+    assert wxbot.voice_transcript(None) == '' and wxbot.voice_transcript(b'\xff\xff') == ''
+
+
+def test_forward_voice_with_transcript(tmp_path):
+    clock = Clock(t=1_800_000_000.0)
+    m = MediaMessenger([
+        {'time': clock.t - 9, 'self': False, 'kind': 'voice', 'text': '下午过来看货', 'local_id': 1},
+        {'time': clock.t - 5, 'self': False, 'kind': 'voice', 'text': '', 'local_id': 2},
+    ])
+    desk = CustomerDesk(m, clock=clock, state_path=str(tmp_path / 's.json'),
+                        scheduler=lambda d, fn: None)
+    desk.handle('客户A', ['[语音]'])
+    note = m.sent[0][2]
+    assert '客户A：[语音] 下午过来看货' in note
+    assert '客户A：[语音，没有转文字，请到电脑微信里听]' in note
+    assert len(m.sent) == 1                    # 语音不发原件
+
+
+# ------------------------------------------------------------------ 总开关：运行中打开
+def test_assistant_switch_on_at_runtime(tmp_path, monkeypatch):
+    import contextlib
+    from assistant import integration
+    cfg = {'ASSISTANT_ENABLE': False, 'LEADER_LIST': ['王总'], 'CUSTOMER_AUTO_DISCOVER': False,
+           'ASSISTANT_WORK_DIR': str(tmp_path / 'ws')}
+    wx = FakeWx()
+    user_names = []
+    monkeypatch.setattr(integration, '_S', None)
+    monkeypatch.setattr(integration.time, 'sleep', lambda s: None)   # 别真等开关轮询
+    assert integration.setup(wx, lambda k, d=None: cfg.get(k, settings.DEFAULTS.get(k, d)), user_names,
+                             add_listen=lambda n: wx.listening.append(n) or True,
+                             sending_guard=contextlib.nullcontext,
+                             llm_factory=lambda: (ScriptedLLM([]), 'x')) is None
+    assert integration.role_of('王总') == roles.OTHER            # 关着：走原逻辑
+    cfg['ASSISTANT_ENABLE'] = True                                # 在配置页打开
+    assert integration.enabled() and integration.role_of('王总') == roles.LEADER
+    assert '王总' in wx.listening
+    cfg['ASSISTANT_ENABLE'] = False                               # 再关掉：立即放行
+    assert not integration.enabled() and integration.role_of('王总') == roles.OTHER
+    integration._S = None
+    integration._deferred = None

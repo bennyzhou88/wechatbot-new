@@ -4,6 +4,8 @@
 规则（按你的业务定的，先简单、可预期）：
   1. 新好友 → 发一句打招呼（每人只发一次）。
   2. 客户来消息 → 冷却期内只回一次"在的，请稍等"之类的应答。
+     从客户第一条消息算起，在 CUSTOMER_ACK_DELAY_MIN~MAX 秒（默认 10~25）之间随机回，
+     不等客户打完字（转给同事才需要等客户打完）。
   3. 真人（你本人，或同事通过机器人转发了答复）刚接手 → 机器人不再回应答语，
      但客户的后续消息仍然转给同事。
   4. 每批消息都转给 OWNER_NOTIFY_TARGET（负责答复的同事），带上客户编号。
@@ -13,6 +15,7 @@
 具体业务答复以后可以做成技能（比如常见问题自动答），在 handle() 里扩展。
 """
 import json
+import logging
 import os
 import random
 import re
@@ -20,6 +23,8 @@ import threading
 import time
 
 from . import humanize, settings
+
+log = logging.getLogger('assistant.customer')
 
 _TS_PREFIX = re.compile(r'^\[\d{4}-\d{2}-\d{2}[^\]]*\]\s*')
 # 机器人自己发出的消息在 N 秒内又以"自己发的"回流，用来区分是机器人还是真人在回
@@ -30,13 +35,24 @@ def strip_timestamp(text):
     return _TS_PREFIX.sub('', text or '').strip()
 
 
+def _timer_scheduler(delay, fn):
+    t = threading.Timer(delay, fn)
+    t.daemon = True
+    t.name = 'customer-ack'
+    t.start()
+    return 'ack_scheduled'
+
+
 class CustomerDesk:
     def __init__(self, messenger, clock=time.time, sleeper=time.sleep,
-                 rng=random, state_path=None):
+                 rng=random, state_path=None, scheduler=None):
         self.m = messenger
         self.clock = clock
         self.sleeper = sleeper
         self.rng = rng
+        # scheduler(秒, 函数)：到点执行应答。默认后台定时器；测试里换成立即执行
+        self.scheduler = scheduler or _timer_scheduler
+        self._pending_ack = {}        # who -> {'new_friend': bool}：已排好、还没发的应答
         self._lock = threading.Lock()
         self._state_path = state_path or os.path.join(
             settings.work_dir(), 'customer_state.json')
@@ -50,7 +66,7 @@ class CustomerDesk:
                 data = json.load(f)
         except Exception:
             data = {}
-        for k in ('greeted', 'last_ack', 'last_human', 'tickets'):
+        for k in ('greeted', 'last_ack', 'last_human', 'tickets', 'last_forward'):
             data.setdefault(k, {})
         data.setdefault('next_ticket', 1)
         return data
@@ -127,41 +143,167 @@ class CustomerDesk:
         self.record_bot_send(who, text)
         return self.m.send_text(who, text)
 
-    def handle(self, who, messages, is_new_friend=False, history=''):
-        """处理一个客户合并后的一批消息。返回做了哪些动作（便于测试与日志）。"""
+    # ------------------------------------------------------------ 应答（"在的，请稍等"）
+    def ack_delay(self, lag=0.0):
+        """从客户发消息算起，在 [MIN, MAX] 秒之间随机一个时刻应答。
+
+        lag：发现这条消息时已经过去了多少秒（最坏情况），从等待时间里扣掉，保证不超过 MAX。
+        """
+        lo = max(0.0, settings.get_float('CUSTOMER_ACK_DELAY_MIN_SECONDS'))
+        hi = max(lo, settings.get_float('CUSTOMER_ACK_DELAY_MAX_SECONDS'))
+        d = self.rng.uniform(lo, hi) - max(0.0, lag)
+        return max(1.0, min(d, hi - max(0.0, lag)))
+
+    def schedule_ack(self, who, is_new_friend=False, lag=0.0):
+        """客户来消息时排一次应答。已经排着的不重复排（客户分几段发也只应答一次）。"""
+        with self._lock:
+            p = self._pending_ack.get(who)
+            if p is not None:
+                p['new_friend'] = p['new_friend'] or is_new_friend
+                return 'ack_scheduled'
+            self._pending_ack[who] = {'new_friend': is_new_friend}
+        return self.scheduler(self.ack_delay(lag), lambda: self._fire_ack(who))
+
+    def _fire_ack(self, who):
+        """到点了：按当时的情况决定打招呼 / 应答 / 不说话。"""
+        with self._lock:
+            p = self._pending_ack.pop(who, None) or {'new_friend': False}
+        try:
+            now = self.clock()
+            if self.human_active(who):
+                # 真人（你本人或答复的同事）刚接手：不再回"请稍等"
+                return 'skip_ack:human_active'
+            if p['new_friend'] and not self._state['greeted'].get(who):
+                greeting = settings.get('CUSTOMER_GREETING')
+                if greeting and self._send(who, greeting, delay=False) is not False:
+                    with self._lock:
+                        self._state['greeted'][who] = now
+                        self._state['last_ack'][who] = now
+                        self._save()
+                    return 'greet'
+                return None
+            cooldown = settings.get_float('CUSTOMER_ACK_COOLDOWN_MINUTES') * 60
+            if now - self._state['last_ack'].get(who, 0) < cooldown:
+                return None
+            acks = settings.get_list('CUSTOMER_ACK_MESSAGES')
+            if acks and self._send(who, self.rng.choice(acks), delay=False) is not False:
+                with self._lock:
+                    self._state['last_ack'][who] = now
+                    self._save()
+                return 'ack'
+            return None
+        except Exception:
+            log.exception('给 %s 发应答失败', who)
+            return None
+
+    def handle(self, who, messages, is_new_friend=False, history='', lag=0.0):
+        """处理一个客户合并后的一批消息。返回做了哪些动作（便于测试与日志）。
+
+        应答不在这里同步发：客户第一条消息到达时（integration.annotate_incoming）就已排好，
+        保证在 CUSTOMER_ACK_DELAY_MIN~MAX 秒内回；这里只补排一次（新会话、漏排时）。
+        """
         actions = []
         texts = [strip_timestamp(x) for x in messages if strip_timestamp(x)]
 
-        now = self.clock()
-        if self.human_active(who):
-            # 真人（你本人或答复的同事）刚接手：不再回"请稍等"，但消息照样转给同事，免得漏看
-            actions.append('skip_ack:human_active')
-        elif is_new_friend and not self._state['greeted'].get(who):
-            greeting = settings.get('CUSTOMER_GREETING')
-            if greeting and self._send(who, greeting) is not False:
-                with self._lock:
-                    self._state['greeted'][who] = now
-                    self._state['last_ack'][who] = now
-                    self._save()
-                actions.append('greet')
-        else:
-            cooldown = settings.get_float('CUSTOMER_ACK_COOLDOWN_MINUTES') * 60
-            if now - self._state['last_ack'].get(who, 0) >= cooldown:
-                acks = settings.get_list('CUSTOMER_ACK_MESSAGES')
-                if acks and self._send(who, self.rng.choice(acks)) is not False:
-                    with self._lock:
-                        self._state['last_ack'][who] = now
-                        self._save()
-                    actions.append('ack')
+        act = self.schedule_ack(who, is_new_friend=is_new_friend, lag=lag)
+        if act:
+            actions.append(act)
 
         target = settings.get('CUSTOMER_FORWARD_TARGET') or settings.get('OWNER_NOTIFY_TARGET')
         if target and target != who:
-            tid, first = self.ticket_for(who)
-            kind = '新好友' if is_new_friend else '客户'
-            body = '\n'.join(texts) if texts else (history or '（无文字内容）')
-            note = f"【#{tid} {kind}：{who}】\n{body}"
-            if first:
-                note += f"\n（回复「#{tid} 内容」或引用这条消息回复，我会转给{who}）"
-            self.m.send_text(target, note)
+            self._forward(who, target, texts, is_new_friend, history)
             actions.append('notify')
         return actions
+
+    # ------------------------------------------------------------ 转给值班同事
+    def _is_bot_text(self, text):
+        canned = set(settings.get_list('CUSTOMER_ACK_MESSAGES'))
+        canned.add(str(settings.get('CUSTOMER_GREETING') or '').strip())
+        return text.strip() in canned
+
+    def _forward(self, who, target, texts, is_new_friend, history):
+        """把客户消息转给值班同事。
+
+        * 这一轮第一次转（之前没转过，或上次转发已超过 N 天）：附上 N 天内的聊天记录（双方都有）；
+          之后只转客户新发的消息。N = CUSTOMER_FORWARD_HISTORY_DAYS。
+        * 图片/视频/文件/表情：文字里标「[图片 ①]」，紧接着把原件按顺序发给同事；
+          链接写出标题和网址。取不到原件的（微信没下载、表情加密）只留文字说明。
+        * 读不到结构化记录时（老版本底层库），退回原来的纯文字转发。
+        """
+        tid, first = self.ticket_for(who)
+        kind = '新好友' if is_new_friend else '客户'
+        now = self.clock()
+        days = max(0.0, settings.get_float('CUSTOMER_FORWARD_HISTORY_DAYS'))
+        window_start = now - days * 86400
+        last = float(self._state['last_forward'].get(who, 0) or 0)
+        fresh_round = last < window_start
+        since = window_start if fresh_round else last
+
+        getter = getattr(self.m, 'recent_items', None)
+        items = getter(who, since_ts=since) if getter else None
+        media = []
+        if items:
+            if fresh_round:
+                items = [i for i in items if not (i['self'] and self._is_bot_text(i.get('text', '')))]
+            else:
+                items = [i for i in items if not i['self']]
+        if items:
+            lines, media = self._format_items(who, items)
+            body = '\n'.join(lines)
+            with self._lock:
+                self._state['last_forward'][who] = max(i['time'] for i in items) or now
+                self._save()
+        else:
+            body = '\n'.join(texts) if texts else (history or '（无文字内容）')
+            with self._lock:
+                self._state['last_forward'][who] = now
+                self._save()
+
+        note = f"【#{tid} {kind}：{who}】\n{body}"
+        if first:
+            note += f"\n（引用这条消息回复，我会转给{who}）"
+        self.m.send_text(target, note)
+        for path in media:
+            self.m.send_file(target, path)
+
+    def _format_items(self, who, items):
+        max_media = int(settings.get_float('CUSTOMER_FORWARD_MAX_MEDIA'))
+        circled = '①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳'
+        names = {'image': '图片', 'video': '视频', 'file': '文件', 'emotion': '表情'}
+        lines, media = [], []
+        fetch = getattr(self.m, 'media_file', None)
+        for it in items:
+            kind = it.get('kind')
+            text = it.get('text') or ''
+            if kind in names:
+                label = names[kind]
+                if kind == 'file' and it.get('file_name'):
+                    label += ' ' + it['file_name']
+                path = None
+                if fetch and len(media) < max_media:
+                    path = fetch(who, it)
+                if path:
+                    media.append(path)
+                    n = len(media)
+                    content = f"[{label} {circled[n - 1] if n <= len(circled) else n}，见下方]"
+                elif len(media) >= max_media:
+                    content = f"[{label}，太多了没转，请到电脑微信里看]"
+                elif kind == 'emotion':
+                    content = '[表情]'
+                else:
+                    content = f"[{label}，微信里还没下载，请到电脑微信里看]"
+            elif kind == 'link':
+                title = re.sub(r'^\[(卡片|链接)\]\s*', '', text)
+                content = f"[链接] {title} {it.get('url', '')}".strip()
+            elif kind == 'voice':
+                # 微信设置了语音自动转文字时，底层会把转出来的文字放在 text 里
+                content = f'[语音] {text}' if text else '[语音，没有转文字，请到电脑微信里听]'
+            else:
+                content = text
+            if not content:
+                continue
+            ts = it.get('time') or 0
+            stamp = time.strftime('%m-%d %H:%M', time.localtime(ts)) if ts else ''
+            speaker = '我' if it.get('self') else who
+            lines.append(f"[{stamp}] {speaker}：{content}")
+        return lines, media

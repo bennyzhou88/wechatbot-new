@@ -370,6 +370,97 @@ def read_history_text(who, limit=30, max_chars=4000, db=None):
                                        self_ids=resolve_self_ids(text_db, uname, rows))
 
 
+def _pb_fields(buf):
+    """极简 protobuf 解析：返回 [(字段号, 线型, 值)]；值是 int 或 bytes。解析不了返回已解析的部分。"""
+    out, i, n = [], 0, len(buf)
+
+    def varint(j):
+        shift, val = 0, 0
+        while j < n:
+            b = buf[j]
+            j += 1
+            val |= (b & 0x7F) << shift
+            if not b & 0x80:
+                return val, j
+            shift += 7
+            if shift > 63:
+                break
+        raise ValueError("bad varint")
+
+    try:
+        while i < n:
+            key, i = varint(i)
+            field, wire = key >> 3, key & 7
+            if wire == 0:
+                val, i = varint(i)
+            elif wire == 2:
+                ln, i = varint(i)
+                if i + ln > n:
+                    break
+                val, i = bytes(buf[i:i + ln]), i + ln
+            elif wire == 1:
+                val, i = bytes(buf[i:i + 8]), i + 8
+            elif wire == 5:
+                val, i = bytes(buf[i:i + 4]), i + 4
+            else:
+                break
+            out.append((field, wire, val))
+    except ValueError:
+        pass
+    return out
+
+
+def voice_transcript(packed_info):
+    """微信「语音自动转文字」的结果：存在消息行 packed_info_data 的第 5 号字段里
+    （子消息 {1: 状态, 2: 文字}）。没转写过返回空串。"""
+    if isinstance(packed_info, str):
+        packed_info = packed_info.encode("latin-1", "ignore")
+    if not isinstance(packed_info, (bytes, bytearray)) or not packed_info:
+        return ""
+    for field, wire, val in _pb_fields(bytes(packed_info)):
+        if field == 5 and wire == 2:
+            for f2, w2, v2 in _pb_fields(val):
+                if f2 == 2 and w2 == 2:
+                    try:
+                        return v2.decode("utf-8").strip()
+                    except UnicodeDecodeError:
+                        return ""
+    return ""
+
+
+_EMOJI_URL_RE = re.compile(r'(?:cdnurl|thumburl|externurl)\s*=\s*"(https?://[^"]+)"', re.I)
+
+
+def _download_emoji(full_row, save_dir, local_id):
+    """动画表情：消息 XML 里有表情图的 CDN 地址，下载下来当图片发。取不到返回 None。"""
+    import tempfile
+    import urllib.request
+    blob = "\n".join(_to_text(v) for v in (full_row or {}).values() if isinstance(v, (str, bytes)))
+    m = _EMOJI_URL_RE.search(blob)
+    if not m:
+        return None
+    url = m.group(1).replace("&amp;", "&")
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=15) as r:
+        data = r.read(10 * 1024 * 1024)
+    if data[:3] == b"GIF":
+        ext = "gif"
+    elif data[:4] == b"\x89PNG":
+        ext = "png"
+    elif data[:2] == b"\xff\xd8":
+        ext = "jpg"
+    elif data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        ext = "webp"
+    else:
+        return None     # 加密的表情或不是图片，放弃（转发时会写成文字标记）
+    save_dir = save_dir or tempfile.gettempdir()
+    os.makedirs(save_dir, exist_ok=True)
+    path = os.path.join(save_dir, "emoji_%s.%s" % (local_id, ext))
+    with open(path, "wb") as f:
+        f.write(data)
+    return path
+
+
 def _as_int(value, default=0):
     try:
         return int(value)
@@ -874,10 +965,30 @@ class WxMessage:
             wxlog.debug("语音状态查询失败: %s" % e)
             return {}
 
+    def voice_text(self):
+        """微信「语音转文字」的文字（电脑微信里设置了自动转文字才有）。没有返回空串。"""
+        if self.type != "voice" or not self._chat or self.local_id is None:
+            return ""
+        wxid = getattr(self._chat, "_wxid", None)
+        if not wxid:
+            return ""
+        try:
+            row = self._db.get_message_row(wxid, self.local_id, local_type=34,
+                                           shard=self._row.get("shard") or None) or {}
+        except TypeError:   # 老版本底层库没有 local_type/shard 参数
+            row = self._db.get_message_row(wxid, self.local_id) or {}
+        except Exception as e:
+            log.debug("读语音转文字失败: %s", e)
+            return ""
+        return voice_transcript(row.get("packed_info") or row.get("packed_info_data"))
+
     def voice_note(self):
         """语音可用性的一句话说明（供拼进模型上下文）。非语音返回空串。"""
         if self.type != "voice":
             return ""
+        text = self.voice_text()
+        if text:
+            return "语音转文字：" + text
         status = self.voice_status()
         reason = status.get("reason")
         if reason == "ok":
@@ -1350,6 +1461,78 @@ class WeChat(_BaseWeChat):
     def ResolveSession(self, nickname):
         """昵称/备注/username -> 会话 username；找不到返回 None。纯读库。"""
         return self._as_session_username(nickname or "")
+
+    def GetRecentItems(self, who, since_ts=0, limit=300):
+        """读某个私聊 ``since_ts``（时间戳）之后的消息，按时间先后返回结构化列表（纯读库）。
+
+        每项：{'time': 时间戳, 'self': 是否账号自己发的, 'kind': text/image/video/voice/
+        emotion/link/file/quote/merge/location…, 'text': 可读文字, 'url': 链接地址,
+        'file_name': 文件名, 'local_id': 消息编号}。系统消息、撤回消息不返回。
+        """
+        import types as _types
+        uname = self._as_session_username(who)
+        if not uname:
+            return []
+        try:
+            rows = self._db.get_messages(uname, limit=max(1, _as_int(limit, 300))) or []
+        except Exception as e:
+            wxlog.warning("读取聊天记录失败 (%s): %s" % (who, e))
+            return []
+        rows = [r for r in rows if _as_int(r.get("create_time")) > _as_int(since_ts)]
+        rows.sort(key=lambda r: (_as_int(r.get("sort_seq")), _as_int(r.get("local_id"))))
+        self_wxid = ""
+        try:
+            self_wxid = self._db.get_self_info()["username"]
+        except Exception:
+            pass
+        self_ids = resolve_self_ids(self._db, uname, rows)
+        chat = _types.SimpleNamespace(_wxid=uname, who=who)
+        items = []
+        for row in rows:
+            if (row.get("type") or "") in ("系统消息", "撤回消息"):
+                continue
+            try:
+                m = WxMessage(row, chat, self._db, self._media, self_wxid, self_ids)
+            except Exception as e:
+                log.debug("解析消息失败: %s", e)
+                continue
+            text = (m.content or "").strip()
+            if m.type == "voice":
+                text = m.voice_text()     # 微信自动转的文字，没有就是空串
+            items.append({
+                "time": _as_int(m.create_time),
+                "self": m.attr == "self",
+                "kind": m.type,
+                "text": text,
+                "url": m.get_url() or "",
+                "file_name": m.file_name() if m.type == "file" else "",
+                "local_id": m.local_id,
+                "_msg": m,
+            })
+        return items
+
+    def DownloadItemMedia(self, who, item, save_dir=None):
+        """把 GetRecentItems 的一项（图片/视频/文件/表情）取到本地，返回文件路径；取不到返回 None。"""
+        m = item.get("_msg")
+        kind = item.get("kind")
+        uname = self._as_session_username(who)
+        lid = item.get("local_id")
+        if not uname or lid is None:
+            return None
+        try:
+            if kind == "image":
+                p = m.download() if m is not None else None
+                return p or self._media.download_image(uname, lid, save_dir)
+            if kind == "video":
+                return self._media.download_video(uname, lid, save_dir)
+            if kind == "file":
+                return (m.local_file_path() if m is not None else None) or \
+                    self._media.download_file(uname, lid, save_dir)
+            if kind == "emotion" and m is not None:
+                return _download_emoji(m._full_row(), save_dir, lid)
+        except Exception as e:
+            log.warning("取消息附件失败 (%s #%s %s): %s", who, lid, kind, e)
+        return None
 
     def GetHistoryText(self, who, limit=30, max_chars=4000):
         """读某个会话最近的聊天记录并转成文本（纯读库，不驱动界面）。

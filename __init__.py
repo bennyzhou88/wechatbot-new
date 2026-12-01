@@ -12,5 +12,8 @@ import sys
 
 _EXE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "Run.exe")
 
-if sys.platform == "win32" and os.path.exists(_EXE):
+# 跑单元测试时 pytest 会导入本目录，此时不能启动 Run.exe（否则测试会卡住等人点 Start Bot）
+_UNDER_PYTEST = "pytest" in sys.modules or "PYTEST_CURRENT_TEST" in os.environ
+
+if sys.platform == "win32" and os.path.exists(_EXE) and not _UNDER_PYTEST:
     subprocess.call([_EXE], cwd=os.path.dirname(_EXE))

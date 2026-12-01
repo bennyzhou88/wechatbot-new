@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import threading
+import time
 
 from . import roles, settings
 from .customer import CustomerDesk, strip_timestamp
@@ -55,6 +56,28 @@ class BotMessenger:
                 log.error('[助理] 发文件给 %s 失败：%s', who, e)
                 return False
 
+    def recent_items(self, who, since_ts=0):
+        """since_ts 之后的消息（结构化，含图片/文件等）。底层不支持或出错时返回 None。"""
+        fn = getattr(self.wx, 'GetRecentItems', None)
+        if fn is None:
+            return None
+        try:
+            return fn(who, since_ts=since_ts)
+        except Exception as e:
+            log.warning('[助理] 读 %s 最近消息失败：%s', who, e)
+            return None
+
+    def media_file(self, who, item):
+        """把一条图片/视频/文件/表情消息取到本地，返回路径；取不到返回 None。"""
+        fn = getattr(self.wx, 'DownloadItemMedia', None)
+        if fn is None:
+            return None
+        try:
+            return fn(who, item, save_dir=settings.work_dir('customer_media'))
+        except Exception as e:
+            log.warning('[助理] 取 %s 的附件失败：%s', who, e)
+            return None
+
     def history(self, who, limit=50):
         try:
             _u, text = self.wx.GetHistoryText(who, limit=limit, max_chars=8000)
@@ -99,13 +122,20 @@ def setup(wx, get_config, user_names, add_listen, sending_guard, llm_factory):
     sending_guard()              —— 上下文管理器，和 bot 自己的发送互斥
     llm_factory() -> (client, model)
     """
-    global _S
+    global _S, _deferred
     settings.configure(get_config)
     if not settings.get('ASSISTANT_ENABLE'):
-        import config as _c
-        log.info('[助理] 未启用（读到 ASSISTANT_ENABLE = %r，配置文件：%s），保持原聊天机器人行为。',
-                 settings.get('ASSISTANT_ENABLE'), getattr(_c, '__file__', '?'))
+        log.info('[助理] 总开关关着，保持原聊天机器人行为。在配置页打开开关后会自动接管，不用重启。')
+        # 记下参数：运行中在配置页打开总开关时再真正启动（见 enabled()）
+        _deferred = (wx, get_config, user_names, add_listen, sending_guard, llm_factory)
+
+        def _watch_switch():
+            while _S is None and _deferred is not None:
+                time.sleep(5)
+                enabled()
+        threading.Thread(target=_watch_switch, name='assistant-switch', daemon=True).start()
         return None
+    _deferred = None
     m = BotMessenger(wx, sending_guard)
     _S = _State(wx, m, user_names, add_listen, llm_factory)
 
@@ -145,8 +175,22 @@ def setup(wx, get_config, user_names, add_listen, sending_guard, llm_factory):
     return _S
 
 
+_deferred = None            # 启动时总开关关着：留着 setup 的参数，打开时再启动
+_deferred_lock = threading.Lock()
+
+
 def enabled():
-    return _S is not None and bool(settings.get('ASSISTANT_ENABLE'))
+    """总开关（配置页可随时切换，不用重启）。关→开时在这里补做一次启动。"""
+    on = bool(settings.get('ASSISTANT_ENABLE'))
+    if on and _S is None and _deferred is not None:
+        with _deferred_lock:
+            if _S is None and _deferred is not None:
+                log.info('[助理] 检测到总开关已打开，开始接管客服前台和领导任务')
+                try:
+                    setup(*_deferred)
+                except Exception as e:
+                    log.error('[助理] 运行中启动失败：%s', e, exc_info=True)
+    return _S is not None and on
 
 
 RELAYER = 'relayer'   # 负责答复客户、但不在领导名单里的同事：只认「#编号 回复」
@@ -224,7 +268,17 @@ def on_self_message(who, text):
 
 
 def annotate_incoming(msg, who, content):
-    """领导发来的文件：找到本地路径，复制到工作目录，告诉智能体在哪。"""
+    """每条收到的消息都会经过这里（还没合并）。
+
+    客户：第一条消息一到就排好应答，保证 10~25 秒内回，不等客户打完字。
+    领导发来的文件：找到本地路径，复制到工作目录，告诉智能体在哪。
+    """
+    if enabled() and role_of(who) == roles.CUSTOMER:
+        try:
+            _S.desk.schedule_ack(who)
+        except Exception as e:
+            log.warning('[助理] 给 %s 排应答失败：%s', who, e)
+        return content
     if not enabled() or role_of(who) != roles.LEADER or getattr(msg, 'type', '') != 'file':
         return content
     name = ''
@@ -332,6 +386,9 @@ def _do_relays(who, relays):
 
 def _on_new_chat(username, nickname, brand_new):
     """会话列表里出现了没在监听的私聊。"""
+    t0 = time.time()
+    if not enabled():          # 运行中关掉了总开关：新会话不再接入
+        return
     name = nickname or username
     if name in settings.get_list('CUSTOMER_IGNORE_LIST') or name in settings.get_list('LEADER_LIST'):
         log.info('[助理] %s 在忽略名单/领导名单里，不当客户', name)
@@ -355,4 +412,7 @@ def _on_new_chat(username, nickname, brand_new):
     ensure_forward_target_listened()
     # 触发发现的那条消息在开始监听之前，监听收不到，这里补处理一次
     recent = history.strip().splitlines()[-5:] if history.strip() else []
-    _S.desk.handle(name, recent, is_new_friend=brand_new, history=history)
+    # 客户的消息最多在一个扫描间隔前就到了，再加上读记录、加监听花的时间，
+    # 都从应答等待里扣掉，保证总时长不超过 CUSTOMER_ACK_DELAY_MAX_SECONDS
+    lag = settings.get_float('DISCOVERY_SCAN_INTERVAL') + (time.time() - t0)
+    _S.desk.handle(name, recent, is_new_friend=brand_new, history=history, lag=lag)

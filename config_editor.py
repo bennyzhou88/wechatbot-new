@@ -46,6 +46,17 @@ import zipfile
 
 app = Flask(__name__)
 
+try:
+    from version import APP_NAME, VERSION as APP_VERSION
+except Exception:
+    APP_NAME, APP_VERSION = '微信小秘', ''
+
+
+@app.context_processor
+def _inject_app_version():
+    """所有页面都能用 {{ app_name }} / {{ app_version }}。"""
+    return {'app_name': APP_NAME, 'app_version': APP_VERSION}
+
 # ===== 统一的论坛数据目录 =====
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 FORUM_DATA_DIR = os.path.join(BASE_DIR, 'forum_data')
@@ -399,6 +410,22 @@ def duty_colleague():
     return jsonify({'options': options, 'current': current})
 
 
+@app.route('/assistant_enable', methods=['POST'])
+@login_required
+def assistant_enable():
+    """工作助理总开关。机器人运行中也允许切换：机器人每次都会重新读这一项，打开后几秒内接管。"""
+    data = request.get_json(silent=True) or {}
+    on = bool(data.get('enabled'))
+    try:
+        if 'ASSISTANT_ENABLE' not in parse_config():
+            validate_config()   # 老 config.py 先补上缺的键，update_config 只改已有的行
+        update_config({'ASSISTANT_ENABLE': on})
+    except Exception as e:
+        app.logger.error(f"保存工作助理开关失败: {e}")
+        return jsonify({'error': str(e)}), 500
+    return jsonify({'enabled': on})
+
+
 @app.route('/submit_config', methods=['POST'])
 @login_required
 def submit_config():
@@ -454,7 +481,7 @@ def submit_config():
             'ENABLE_GROUP_AT_REPLY', 'ENABLE_GROUP_KEYWORD_REPLY','GROUP_KEYWORD_REPLY_IGNORE_PROBABILITY', 'REMOVE_PARENTHESES',
             'ENABLE_ASSISTANT_MODEL', 'USE_ASSISTANT_FOR_MEMORY_SUMMARY', 'ENABLE_FORUM_CUSTOM_MODEL',
             'IGNORE_GROUP_CHAT_FOR_AUTO_MESSAGE', 'ENABLE_SENSITIVE_CONTENT_CLEARING', 'SAVE_MEMORY_TO_SEPARATE_FILE',
-            'ENABLE_TEXT_COMMANDS'
+            'ENABLE_TEXT_COMMANDS', 'ASSISTANT_ENABLE'
         ]
         for field in boolean_fields:
             new_values_for_config_py[field] = field in request.form
@@ -3820,8 +3847,8 @@ if __name__ == '__main__':
     kill_process_using_port(PORT)
 
     print("\033[32m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m")
-    print("\033[32m✅ 配置编辑器启动成功！\033[0m")
-    print("\033[32m✅ 当前版本为：version：2.2.4\033[0m")
+    print(f"\033[32m✅ {APP_NAME} 配置页启动成功！\033[0m")
+    print(f"\033[32m✅ 当前版本：v{APP_VERSION}\033[0m")
     print("\033[32m⚠️ 请注意PC端微信\033[0m")
     print("\033[32m🈲 禁止登录新注册小号，极大几率封号\033[0m")
     print("\033[32m☣️ 买来你就被骗了，倒卖死全家喔\033[0m")

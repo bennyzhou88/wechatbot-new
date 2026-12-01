@@ -4,9 +4,11 @@
 
 ## 用户与协作方式
 - 用户不是程序员，用中文交流。需要**一步一步、能直接照做**的指导（点哪里、粘贴什么），不要只给概念。
-- 用户的程序目录：`D:\AI工作区\WechatBot\wechatbot-new-claude-intelligent-darwin-x6npz4`。这个目录是从 GitHub 下载的 ZIP 解压出来的，**不是 git 仓库**。
-- 代码仓库：`bennyzhou88/wechatbot-new`（公开），开发分支 `claude/intelligent-darwin-x6npz4`。
-- 用户用 `一键更新.bat` 从这个分支拉代码（见下文）。**在本地直接改文件之后，不要再让用户运行一键更新**，否则本地改动会被 GitHub 上的版本覆盖（旧文件会备份到 `backups/`）。除非本地改动已经推送到这个分支。
+- **2026-12-01 起转到本地开发**：程序目录就是本仓库 `D:\AI工作区\github\wechatbot-work`（git 仓库，`bennyzhou88/wechatbot-work`，`main` 分支）。用户直接在这里双击 `Run.exe` 运行机器人。旧的 `D:\AI工作区\WechatBot\...` 目录在这台电脑上不存在。
+- 旧仓库 `bennyzhou88/wechatbot-new` 的 `claude/intelligent-darwin-x6npz4` 分支已不再使用。
+- `一键更新.bat` 现在拉 `wechatbot-work` 的 `main`。在本目录里改代码后用户重启机器人即可生效，**不需要也不要让用户运行一键更新**（会用 GitHub 上的版本覆盖本地未推送的改动）。
+- ⚠️ `config.py` 被 git 跟踪，用户会在里面填 API Key 和微信名单。**绝不要 `git add config.py` / `git commit -a`**，提交时只添加具体改动的文件。
+- 根目录 `__init__.py` 被导入时会启动 `Run.exe`；已加判断，pytest 下不启动（否则测试会卡住，还会真的拉起配置页和 bot.py）。
 
 ## 业务需求（用户原话整理）
 1. **客服前台**：客户不固定，经常有新客户加好友。客户发消息时，机器人只回"在的/请稍等"这类话，避免没人回；**具体业务一律由真人答复**。
@@ -40,11 +42,37 @@
   - 走 `/duty_colleague` 接口，**选完立即生效**，机器人运行中也能切换。
 - `tools/update.py` + `一键更新.bat`：从 GitHub 拉本分支，**不覆盖** config.py、workspace/、data/、记忆等；prompts/ 和 emojis/ 只补新增文件；覆盖前把旧文件备份到 `backups/`。
 - `bot.py` 的 `get_dynamic_config`：同一个键写了多次时取**最后一次**（以前取第一次）；容忍行尾 `# 注释`。
-- 测试：`python -m pytest tests/test_assistant.py -q`，共 23 个，用假微信和假模型，不需要登录微信。
+- 测试：`python -m pytest tests/test_assistant.py -q`，共 32 个，用假微信和假模型，不需要登录微信。
 - 使用说明：`assistant/README.md`；面向用户的测试步骤：`assistant/测试指南.md`。
 
 ## 关键配置（config.py 底部）
 `ASSISTANT_ENABLE`、`LEADER_LIST`、`CUSTOMER_FORWARD_TARGET`（值班同事）、`DUTY_COLLEAGUE_OPTIONS`、`OWNER_NOTIFY_TARGET`（给用户本人的提醒，默认文件传输助手）、`CUSTOMER_LIST`、`CUSTOMER_IGNORE_LIST`、`CUSTOMER_GREETING`、`CUSTOMER_ACK_MESSAGES`、`CUSTOMER_ACK_COOLDOWN_MINUTES`、`CUSTOMER_HUMAN_ACTIVE_MINUTES`、`CUSTOMER_MERGE_WAIT_SECONDS`、`LEADER_MERGE_WAIT_SECONDS`、`RELAY_WAIT_SECONDS`、`REPLY_DELAY_MIN/MAX_SECONDS`、`AGENT_MODEL`（必须支持 tool calling）、`ASSISTANT_WORK_DIR`。默认值在 `assistant/settings.py` 的 `DEFAULTS` 里；配置编辑器启动时会自动把缺的键补进 config.py。
+
+## 名称与版本号（用户要求）
+- 程序名「**微信小秘**」，版本号写在根目录 `version.py`（配置页标题、浏览器标签、启动窗口都读它，`pyproject.toml` 同步改）。
+- 版本规则：**v年.月.日.序号**，从 v2026.12.2.0 开始；当天每小改一次序号加 1（v2026.12.2.1…），换一天从 .0 开始（按改动当天的日期）。每次交付修改都要改 `version.py` 和 `pyproject.toml`。
+- 配置页「工作助理 / 值班同事」里有**工作助理总开关**（`/assistant_enable`，切换立即生效；启动时关着、运行中打开也会在约 5 秒内接管，见 `integration.enabled()`）。
+
+## 转给值班同事的格式（2026-12-01 用户要求）
+- 这一轮第一次转发附上 `CUSTOMER_FORWARD_HISTORY_DAYS`（5）天内双方的聊天记录，之后只转客户新消息；机器人自己的应答语不转。
+- 图片/视频/文件/表情：文字里标「[图片 ①，见下方]」，随后把原件发给同事（`wxbot.WeChat.GetRecentItems` / `DownloadItemMedia`，读本地数据库解出来）；一次最多 `CUSTOMER_FORWARD_MAX_MEDIA`（9）个。链接写标题+网址。
+- 语音：用户在电脑微信里开了「语音自动转文字」。转写结果存在消息行 `packed_info_data` 的 protobuf 第 5 号字段（子消息 {1: 状态, 2: 文字}），`wxbot.voice_transcript()` 解析，`WxMessage.voice_text()` 读取；转发写「[语音] 文字」，bot.py 的 `voice_note()` 也会带上文字。已用用户真实语音验证（v3.1）。没转写的语音只写标记（silk 格式同事打不开）。
+- 提示语改为「（引用这条消息回复，我会转给X）」，「#编号」答复仍然可用。
+- ⏳ 读库和取附件还没在真实微信上测过。
+
+## 客户应答时间（2026-12-01 用户要求）
+- 用户要求：客户发消息后 **25 秒内**回"请稍等"，在 10～25 秒之间随机。
+- 以前是"等客户打完字（10 秒）+ 随机 3～10 秒 + 打字时间"，约 15～24 秒；新客户还要加最多 15 秒的扫描间隔，会超过 25 秒。
+- 现在：客户第一条消息一到（`integration.annotate_incoming`）就由 `CustomerDesk.schedule_ack` 排一个定时器，从第一条消息算起随机 `CUSTOMER_ACK_DELAY_MIN/MAX_SECONDS`（10/25）秒后应答，不等合并；到点时再判断真人是否已接手、是否在冷却期。转给同事仍然等客户打完字。
+- 新客户靠扫描发现：`DISCOVERY_SCAN_INTERVAL` 改为 5 秒，并把扫描间隔和加监听花的时间从等待里扣掉。
+
+## WorkBuddy 混合架构（2026-12-01 本地会话）
+- 用户决定：机器人负责收发与分派、轻任务（订单填表、日程）自己做；重型任务（PPT、做图、复杂文件、网页操作）交给 WorkBuddy。
+- 接入方式：直接 subprocess 调 `codebuddy -p`（腾讯 `@tencent-ai/codebuddy-code`，即 WorkBuddy 的引擎），**没有用** `LinHaiJ/workbuddy-mcp`（它只是同样调 `codebuddy -p` 的薄壳，MCP 是给 Claude Code 这类宿主用的）。
+- 代码：`assistant/workbuddy.py`（任务目录、全局排队、超时杀进程树、收集新文件）+ 技能 `assistant/skills/workbuddy/`（工具 `workbuddy_task`）。配置项 `WORKBUDDY_*` 在 settings.py。
+- 权限：默认 `--permission-mode acceptEdits --allowedTools Read,Write,Edit,Glob,Grep`，不跳过确认。`--dangerously-skip-permissions` 由用户自己决定是否打开（Claude 的自动安全检查会拒绝替用户开启它）。
+- 本机已装 codebuddy 2.188.0 并登录；用假订单实测：纯文字提取 16 秒全对，安全模式下写 .md 简报 21 秒正确。
+- 待定：用户提到"把表格上传到下单平台"需要浏览器操作，平台和流程还没确定。
 
 ## 实机状态
 - ✅ 用户已在真实微信上测试通过客服前台：应答、转发给同事、「#编号」转回客户。
