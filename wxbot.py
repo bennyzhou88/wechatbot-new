@@ -906,6 +906,36 @@ class WxMessage:
                 log.warning("缩略图下载失败: %s", e)
         return None
 
+    def file_name(self):
+        """文件消息的文件名（取不到返回空串）。"""
+        name = getattr(self, "_file_name", "") or ""
+        if not name and self.type == "file":
+            m = re.match(r"^\[文件\]\s*(.+)$", (self.content or "").strip())
+            name = m.group(1).strip() if m else ""
+        return name
+
+    def local_file_path(self):
+        """收到的文件在本机的位置（微信 4.x 存在 <账号目录>/msg/file/<年-月>/ 下）。
+
+        微信只自动下载较小的文件；没下载过的找不到，返回 None ——
+        这时需要人在微信里点开一次。同名文件取最新修改的那个。
+        """
+        name = self.file_name()
+        if not name:
+            return None
+        try:
+            base = os.path.join(self._db.account_dir, "msg", "file")
+            stem, ext = os.path.splitext(name)
+            pats = [os.path.join(base, "**", glob.escape(name)),
+                    os.path.join(base, "**", glob.escape(stem) + "(*)" + glob.escape(ext))]
+            hits = []
+            for p in pats:
+                hits.extend(glob.glob(p, recursive=True))
+            return max(hits, key=os.path.getmtime) if hits else None
+        except Exception as e:
+            log.warning("查找收到的文件失败 (%s): %s", name, e)
+            return None
+
     def _download_thumbnail(self):
         row = self._db.get_message_row(self._chat._wxid, self.local_id)
         if not row:

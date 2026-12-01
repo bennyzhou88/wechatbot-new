@@ -37,3 +37,10 @@ release-*.md
 
 # 单实例锁（运行时生成）
 .bot_instance.lock
+
+# 工作助理的工作目录（模板库、生成的表格、日历文件、会话状态，含业务数据，不入库）
+workspace/
+
+# 一键更新的本地版本记录与旧文件备份
+.version.json
+backups/

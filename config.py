@@ -211,3 +211,51 @@ FORUM_TEMPERATURE = 1.0
 FORUM_MAX_TOKEN = 1200
 
 
+
+# ===================== 工作助理（客服前台 + 领导任务智能体） =====================
+# 总开关。False = 完全保持原来的聊天机器人行为
+ASSISTANT_ENABLE = False
+# 领导的微信备注/昵称：他们的消息交给任务智能体（整理订单表格、日程等）
+LEADER_LIST = []
+# 客户消息转发给谁（负责答复客户的同事，填微信备注）。同事回「#编号 内容」
+# 或引用那条转发回复，机器人会转给对应客户。留空 = 发到 OWNER_NOTIFY_TARGET
+CUSTOMER_FORWARD_TARGET = ''
+# 值班同事候选名单（配置页「值班同事」下拉框的选项，网页里添加即可）
+DUTY_COLLEAGUE_OPTIONS = []
+# 给你本人的提醒（出错、请你导入日历等）
+OWNER_NOTIFY_TARGET = '文件传输助手'
+# 已有的老客户（启动时就纳入客服）；新客户靠自动发现
+CUSTOMER_LIST = []
+# 自动发现新的私聊（新加的好友、名单外的老客户）并纳入客服
+CUSTOMER_AUTO_DISCOVER = True
+# 不当客户处理的私聊（家人、朋友等）
+CUSTOMER_IGNORE_LIST = []
+# 新好友打招呼
+CUSTOMER_GREETING = '您好，很高兴认识您～有什么需要直接留言就好，我看到后马上回复您。'
+# 客户来消息时的应答（随机挑一句），具体业务由真人回复
+CUSTOMER_ACK_MESSAGES = ['在的，请稍等～', '您好，在的，我看一下马上回复您', '收到，请稍等一下']
+# 同一客户多少分钟内只应答一次
+CUSTOMER_ACK_COOLDOWN_MINUTES = 30
+# 真人在某个客户会话里回过消息后，多少分钟内机器人不插嘴
+CUSTOMER_HUMAN_ACTIVE_MINUTES = 30
+# 客户停止输入多少秒后再处理（客户常把一句话拆成几段发）
+CUSTOMER_MERGE_WAIT_SECONDS = 10
+# 领导停止输入多少秒后再开始干活
+LEADER_MERGE_WAIT_SECONDS = 20
+# 领导这批消息全是「#编号 回复」时只等这么久，尽快转给客户
+RELAY_WAIT_SECONDS = 3
+# 回复前的随机延迟（秒），再按字数加一点打字时间（最多 +8 秒）
+REPLY_DELAY_MIN_SECONDS = 3
+REPLY_DELAY_MAX_SECONDS = 10
+# 新会话扫描间隔（秒）
+DISCOVERY_SCAN_INTERVAL = 15
+# 智能体用的模型名，留空 = 用 Chat 模型（MODEL）。必须支持 tool calling
+AGENT_MODEL = ''
+# 智能体一次任务最多调用几轮工具
+AGENT_MAX_STEPS = 12
+# 智能体记住与每位领导最近几轮对话
+AGENT_HISTORY_TURNS = 10
+# 发给领导以外的人之前必须先经领导确认
+AGENT_CONFIRM_BEFORE_SEND_OTHERS = True
+# 智能体工作目录：模板库、生成的表格、日历文件
+ASSISTANT_WORK_DIR = 'workspace'

@@ -17,3 +17,7 @@ filelock
 requests
 beautifulsoup4
 lxml
+
+# ==================== 工作助理 ====================
+# 按模板生成 Excel
+openpyxl
