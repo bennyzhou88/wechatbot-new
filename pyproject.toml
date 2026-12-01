@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "wechatbot-new"
-version = "2026.12.2.0"
-description = "智能微信聊天机器人（基于 KouriChat 重构）：接入 DeepSeek/GPT/Gemini 大模型，拟人化角色扮演、记忆、情绪表情包、定时任务、联网搜索；兼容微信 4.1.12+，底层使用 wechatauto-replica"
+version = "2026.12.2.1"
+description = "微信小秘：电脑微信上的工作助理——客户消息自动应答并转给值班同事、领导任务（订单整理成 Excel、日程、WorkBuddy 做 PPT），保留 AI 陪聊；兼容微信 4.1.12+"
 readme = "readme.md"
 requires-python = ">=3.9"
 license = "GPL-3.0-or-later"
@@ -39,10 +39,10 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/fanyuantaier/wechatbot-new"
-Source = "https://github.com/fanyuantaier/wechatbot-new"
-Issues = "https://github.com/fanyuantaier/wechatbot-new/issues"
-Download-offline = "https://livefile.xesimg.com/programme/python_assets/b7ab6c6c0cd8ef3f0568fe9365f2b60d.zip"
+Homepage = "https://github.com/bennyzhou88/wechatbot-work"
+Source = "https://github.com/bennyzhou88/wechatbot-work"
+Issues = "https://github.com/bennyzhou88/wechatbot-work/issues"
+Upstream = "https://github.com/fanyuantaier/wechatbot-new"
 
 [project.scripts]
 wechatbot = "bot:main"
