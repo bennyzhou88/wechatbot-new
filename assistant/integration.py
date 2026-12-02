@@ -398,7 +398,8 @@ def on_group_message(msg, who, sender, content):
     if not (content or '').strip():
         content = _MEDIA_PLACEHOLDER.get(getattr(msg, 'type', ''), '[消息]')
     try:
-        _S.group.on_message(who, sender, content)
+        _S.group.on_message(who, sender, content,
+                            sender_id=getattr(msg, 'sender_wxid', '') or '')
     except Exception as e:
         log.warning('[助理] 处理群 %s 的消息失败：%s', who, e)
     return True

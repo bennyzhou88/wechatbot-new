@@ -2249,6 +2249,7 @@ a:hover { color: var(--vl-accent) !important; }
                 const prefixList = document.getElementById('groupPrefixList');
                 const staffList = document.getElementById('groupStaffList');
                 const waitInput = document.getElementById('groupWait');
+                const wecomStaff = document.getElementById('groupWecomStaff');
                 const status = document.getElementById('groupReplyStatus');
 
                 function showStatus(text, isError) {
@@ -2312,6 +2313,7 @@ a:hover { color: var(--vl-accent) !important; }
                         }));
                     });
                     waitInput.value = st.wait;
+                    wecomStaff.checked = !!st.wecom_staff;
                 }
 
                 async function persist(successText) {
@@ -2357,6 +2359,11 @@ a:hover { color: var(--vl-accent) !important; }
                     const v = parseInt(waitInput.value, 10);
                     st.wait = isNaN(v) ? 30 : Math.max(5, Math.min(600, v));
                     persist(`已保存：客户说话后 ${st.wait} 秒内没有员工回复，机器人才回`);
+                });
+                wecomStaff.addEventListener('change', () => {
+                    st.wecom_staff = wecomStaff.checked;
+                    persist(wecomStaff.checked ? '已勾选：群里的企业微信成员都算员工'
+                                               : '已取消：企业微信成员按名单判断');
                 });
                 render();
             })();
@@ -4423,7 +4430,7 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
                         群名以<b>勾选的前缀</b>开头的群，客户在群里说话后，如果<b>员工在等待时间内没有回复</b>，机器人就 @客户 回一句"收到、稍等"之类的话（AI 按内容回，不答具体业务）。<br>
                         员工回了，机器人就不回；员工刚在群里聊过（10 分钟内），机器人也不插嘴。<b>改完立即生效</b>，不用点「保存配置」，也不用重启。需要先打开「工作助理」的总开关。
                     </small>
-                    <input type="hidden" id="groupReplyInitial" value='{{ {"prefix_options": (config.GROUP_PREFIX_OPTIONS or []), "prefixes": (config.GROUP_REPLY_PREFIXES or []), "staff": (config.GROUP_STAFF_LIST or []), "wait": (config.GROUP_REPLY_WAIT_SECONDS or 30)} | tojson }}'>
+                    <input type="hidden" id="groupReplyInitial" value='{{ {"prefix_options": (config.GROUP_PREFIX_OPTIONS or []), "prefixes": (config.GROUP_REPLY_PREFIXES or []), "staff": (config.GROUP_STAFF_LIST or []), "wait": (config.GROUP_REPLY_WAIT_SECONDS or 30), "wecom_staff": (config.GROUP_WECOM_AS_STAFF is sameas true)} | tojson }}'>
 
                     <h3>群名前缀</h3>
                     <div class="form-group">
@@ -4436,6 +4443,13 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
                     </div>
 
                     <h3>忽略员工</h3>
+                    <div class="form-group">
+                        <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+                            <input type="checkbox" id="groupWecomStaff">
+                            <span>群里的<b>企业微信成员</b>（名字后面带「@公司名」的）都算员工</span>
+                        </label>
+                        <small>勾上后，企业微信的人不用一个个填进下面的名单。注意：如果客户自己也用企业微信进群，他也会被当成员工，机器人就不回他了。</small>
+                    </div>
                     <div class="form-group">
                         <div id="groupStaffList" class="group-chip-list"></div>
                         <div class="duty-row">

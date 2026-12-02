@@ -79,7 +79,8 @@
 - 配置页左侧菜单「群消息回复」（`/group_reply` 接口，改完立即生效）：群名前缀可增删、可勾选（`GROUP_PREFIX_OPTIONS` 全部候选，`GROUP_REPLY_PREFIXES` 已勾选），忽略员工名单 `GROUP_STAFF_LIST`，等待秒数 `GROUP_REPLY_WAIT_SECONDS`（30）。
 - `assistant/group.py` 的 `GroupDesk`：客户说话后等 30～35 秒；期间员工（名单 + 值班同事 + 领导 + 账号自己真人发言）说过话就不回；员工 `GROUP_STAFF_ACTIVE_MINUTES`（10）分钟内聊过也不插嘴；否则 AI（同 `prompts/客服应答.md`）或固定应答语，`SendMsg(at=客户)` 真 @，失败退回文字「@名字」。机器人自己发的回流靠 180 秒内文字匹配排除。
 - 接入：`SessionWatcher(on_scan=...)` 每次扫描调用 `integration.listen_customer_groups`，匹配前缀的群自动 `add_listen`；bot.py `message_listener` 在空消息检查之前调用 `on_group_message`（图片也不丢），处理了就 return；`bypass_legacy_features` 对客户群返回 True。
-- 员工名字匹配的是 `WxMessage.sender`（群成员的备注/昵称，不是群昵称）。
+- 员工名字匹配的是 `WxMessage.sender`（群成员的备注/昵称，不是群昵称）。企业微信成员在个人微信库里存的是不带「@公司名」的名字（开发机实测：客服一号、排单、主客服）。
+- v2026.12.2.13：勾选项 `GROUP_WECOM_AS_STAFF`（默认关）：发送人 `sender_wxid` 以 `@openim` 结尾（企业微信账号）就算员工；`GroupDesk.on_message(..., sender_id=)`。
 
 ## 企业微信接入（2026-12-02 开始，v2026.12.2.8）
 - 用户要求：企业微信（5.0.13.8035）和个人微信做成同一个程序，共用 `assistant/`。场景：前缀匹配的外部客户群（客户名后缀 `@微信`，员工 `@公司名` 或在忽略名单，领导用个人微信在群里）；30 秒无员工回复就 @客户 AI 应答，并整理转发给值班同事（企微内或个微）；领导在群里交代的任务走领导任务助理。

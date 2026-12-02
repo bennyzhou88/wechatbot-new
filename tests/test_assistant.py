@@ -917,6 +917,18 @@ def test_group_no_reply_when_staff_answers():
     assert desk.on_message('EWE群', '美杜莎Heidi', '我来') == 'staff'
 
 
+def test_group_wecom_members_as_staff_option():
+    clock = Clock()
+    # 没勾选：企业微信账号也按名单判断
+    m, desk, timers = _group_desk(clock)
+    assert desk.on_message('EWE群', '客服一号', '在的', sender_id='wo_abc@openim') == 'scheduled'
+    # 勾选后：@openim 结尾的都算员工，普通微信客户照样排队应答
+    m, desk, timers = _group_desk(clock, {'GROUP_WECOM_AS_STAFF': True})
+    assert desk.on_message('EWE群', '客服一号', '在的', sender_id='wo_abc@openim') == 'staff'
+    assert desk.on_message('EWE群', '张三', '这个还有吗', sender_id='wxid_zhang') == 'scheduled'
+    assert desk.on_message('EWE群', '李四', '在吗') == 'scheduled'     # 拿不到 ID：按客户处理
+
+
 def test_group_bot_echo_is_not_staff_and_recent_staff_blocks():
     clock = Clock()
     m, desk, timers = _group_desk(clock)

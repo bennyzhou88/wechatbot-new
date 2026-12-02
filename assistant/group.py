@@ -50,6 +50,16 @@ def staff_names():
     return {n.strip() for n in names if n and n.strip()}
 
 
+def is_wecom_account(sender_id):
+    """个人微信数据库里，企业微信账号的 ID 以 @openim 结尾。"""
+    return str(sender_id or '').strip().lower().endswith('@openim')
+
+
+def is_wecom_staff(sender_id):
+    """勾选了「群里的企业微信成员都算员工」，且这个人是企业微信账号。"""
+    return bool(settings.get('GROUP_WECOM_AS_STAFF')) and is_wecom_account(sender_id)
+
+
 class GroupDesk:
     def __init__(self, messenger, clock=time.time, scheduler=None, rng=random,
                  is_staff=None, on_replied=None):
@@ -96,10 +106,14 @@ class GroupDesk:
         return True
 
     # ------------------------------------------------------------ 收消息
-    def on_message(self, group, sender, text):
-        """群里别人发的一条消息。返回 'staff' / 'scheduled' / 'merged'。"""
+    def on_message(self, group, sender, text, sender_id=''):
+        """群里别人发的一条消息。返回 'staff' / 'scheduled' / 'merged'。
+
+        sender_id：发送人的微信内部 ID。勾选了「企业微信成员都算员工」时，
+        ID 以 @openim 结尾（企业微信账号）的人自动算员工。
+        """
         sender = (sender or '').strip()
-        if self.is_staff(sender):
+        if self.is_staff(sender) or is_wecom_staff(sender_id):
             self._staff_spoke(group, sender, text)
             log.info('[助理] 群「%s」里员工 %s 说话了，这个群里等待中的客户消息不再自动回复', group, sender)
             return 'staff'

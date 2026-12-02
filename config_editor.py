@@ -485,8 +485,10 @@ def group_reply():
     except (TypeError, ValueError):
         wait = 30
     wait = max(5, min(wait, 600))
+    wecom_staff = data.get('wecom_staff') is True
     values = {'GROUP_PREFIX_OPTIONS': options, 'GROUP_REPLY_PREFIXES': checked,
-              'GROUP_STAFF_LIST': staff, 'GROUP_REPLY_WAIT_SECONDS': wait}
+              'GROUP_STAFF_LIST': staff, 'GROUP_REPLY_WAIT_SECONDS': wait,
+              'GROUP_WECOM_AS_STAFF': wecom_staff}
     try:
         cfg = parse_config()
         if any(k not in cfg for k in values):
@@ -495,7 +497,8 @@ def group_reply():
     except Exception as e:
         app.logger.error(f"保存群消息回复设置失败: {e}")
         return jsonify({'error': str(e)}), 500
-    return jsonify({'prefix_options': options, 'prefixes': checked, 'staff': staff, 'wait': wait})
+    return jsonify({'prefix_options': options, 'prefixes': checked, 'staff': staff, 'wait': wait,
+                    'wecom_staff': wecom_staff})
 
 
 @app.route('/assistant_enable', methods=['POST'])
