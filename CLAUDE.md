@@ -42,7 +42,7 @@
   - 走 `/duty_colleague` 接口，**选完立即生效**，机器人运行中也能切换。
 - `tools/update.py` + `一键更新.bat`：从 GitHub 拉本分支，**不覆盖** config.py、workspace/、data/、记忆等；prompts/ 和 emojis/ 只补新增文件；覆盖前把旧文件备份到 `backups/`。
 - `bot.py` 的 `get_dynamic_config`：同一个键写了多次时取**最后一次**（以前取第一次）；容忍行尾 `# 注释`。
-- 测试：`python -m pytest tests/test_assistant.py -q`，共 32 个，用假微信和假模型，不需要登录微信。
+- 测试：`python -m pytest tests/test_assistant.py -q`，共 35 个，用假微信和假模型，不需要登录微信。根目录 `test_wxbot.py` 是独立脚本，用 `python test_wxbot.py` 跑。
 - 使用说明：`assistant/README.md`；面向用户的测试步骤：`assistant/测试指南.md`。
 
 ## 关键配置（config.py 底部）
@@ -59,6 +59,8 @@
 - 语音：用户在电脑微信里开了「语音自动转文字」。转写结果存在消息行 `packed_info_data` 的 protobuf 第 5 号字段（子消息 {1: 状态, 2: 文字}），`wxbot.voice_transcript()` 解析，`WxMessage.voice_text()` 读取；转发写「[语音] 文字」，bot.py 的 `voice_note()` 也会带上文字。已用用户真实语音验证（v3.1）。没转写的语音只写标记（silk 格式同事打不开）。
 - 提示语改为「（引用这条消息回复，我会转给X）」，「#编号」答复仍然可用。
 - ⏳ 读库和取附件还没在真实微信上测过。
+- 坑（v2026.12.2.2 修）：图片/表情消息的文字内容是空的，bot.py 会打「消息内容为空，已忽略」直接丢掉 → `annotate_incoming` 给客户的空消息补 `[图片]` 等占位。
+- 坑（同上）：`real_sender_id` 是分片内编号，新客户刚说一句时窗口里没有「我」的证据，会退回 `sender_id==2`，把客户的话标成「我」。私聊判「我」统一用 `wxbot.private_self_ids`（看最近 400 条的 status 证据；我一条没发过就谁都不是我）。
 
 ## 客户应答时间（2026-12-01 用户要求）
 - 用户要求：客户发消息后 **25 秒内**回"请稍等"，在 10～25 秒之间随机。

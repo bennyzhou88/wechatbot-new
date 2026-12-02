@@ -367,7 +367,8 @@ def read_history_text(who, limit=30, max_chars=4000, db=None):
     peer_nick = "群成员" if is_group else (nick_of(uname) or uname)
     return uname, format_history_rows(rows, nick_of, peer_nick=peer_nick,
                                        max_chars=_as_int(max_chars, 0),
-                                       self_ids=resolve_self_ids(text_db, uname, rows))
+                                       self_ids=(resolve_self_ids(text_db, uname, rows) if is_group
+                                                 else private_self_ids(text_db, uname, rows)))
 
 
 def _pb_fields(buf):
@@ -720,6 +721,31 @@ def resolve_self_ids(db, username, rows=None, cap=0):
         votes = {}
     ids, _ev = classify_senders(rows or [], own, votes)
     return ids
+
+
+NOBODY = {"__nobody__"}   # 「谁都不是我」；传空集合会被当成「按 2 兜底」
+
+
+def private_self_ids(db, username, rows=None):
+    """私聊里判「我」：在 resolve_self_ids 的基础上，用最近 400 条的 status 证据兜一层。
+
+    只看几条消息时（新客户刚说一句「你好」、应答语还没发出去），没有任何「我」的证据，
+    resolve_self_ids 就会退回 ``sender_id == 2``——而新分片里客户的编号恰好可能就是 2，
+    转给同事的记录于是变成「我：你好」（2026-12-02 实测）。
+    所以：最近 400 条里我一条都没发过 → 谁都不是「我」；
+    发过 → 用这 400 条的证据判，不再退回 2。
+    """
+    try:
+        votes = status_votes(db, username, cap=400)
+    except Exception:
+        votes = None
+    if votes and not any(v[1] for v in votes.values()):
+        return set(NOBODY)
+    if votes:
+        mine = {sid for sid, (n, st2) in votes.items() if st2 >= max(1, int(0.3 * n))}
+        if mine:
+            return mine      # 400 条里有明确证据，以它为准（不会再退回 2）
+    return resolve_self_ids(db, username, rows, cap=400)
 
 
 def format_history_rows(rows, nick_of=None, self_nick="我", peer_nick="",
@@ -1478,6 +1504,8 @@ class WeChat(_BaseWeChat):
         except Exception as e:
             wxlog.warning("读取聊天记录失败 (%s): %s" % (who, e))
             return []
+        # 判「我」用时间过滤之前的整段记录，见 private_self_ids
+        self_ids = private_self_ids(self._db, uname, rows)
         rows = [r for r in rows if _as_int(r.get("create_time")) > _as_int(since_ts)]
         rows.sort(key=lambda r: (_as_int(r.get("sort_seq")), _as_int(r.get("local_id"))))
         self_wxid = ""
@@ -1485,7 +1513,6 @@ class WeChat(_BaseWeChat):
             self_wxid = self._db.get_self_info()["username"]
         except Exception:
             pass
-        self_ids = resolve_self_ids(self._db, uname, rows)
         chat = _types.SimpleNamespace(_wxid=uname, who=who)
         items = []
         for row in rows:

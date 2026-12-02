@@ -1,6 +1,6 @@
 # 微信小秘
 
-![版本](https://img.shields.io/badge/版本-v2026.12.2.1-2ea44f)
+![版本](https://img.shields.io/badge/版本-v2026.12.2.2-2ea44f)
 ![平台](https://img.shields.io/badge/平台-Windows%2010%2F11-0078d6)
 ![微信](https://img.shields.io/badge/微信-4.1.12%2B-07c160)
 ![许可证](https://img.shields.io/badge/许可证-GPL--3.0-blue)
@@ -138,6 +138,7 @@ flowchart LR
 
 版本号格式是 **v年.月.日.序号**：当天每更新一次，序号加 1。
 
+- **v2026.12.2.2**：修复客户只发图片/表情时不转给同事；修复转发记录里把客户的话标成「我」。
 - **v2026.12.2.1**：说明文件改为微信小秘自己的介绍。
 - **v2026.12.2.0**：
   - 改名「微信小秘」；

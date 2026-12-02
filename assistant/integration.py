@@ -267,6 +267,11 @@ def on_self_message(who, text):
             log.info('[助理] 检测到真人在和 %s 聊，机器人暂停应答', who)
 
 
+_MEDIA_PLACEHOLDER = {'image': '[图片]', 'video': '[视频]', 'emotion': '[表情]',
+                      'file': '[文件]', 'voice': '[语音]', 'location': '[位置]',
+                      'link': '[链接]', 'merge': '[聊天记录]'}
+
+
 def annotate_incoming(msg, who, content):
     """每条收到的消息都会经过这里（还没合并）。
 
@@ -278,6 +283,11 @@ def annotate_incoming(msg, who, content):
             _S.desk.schedule_ack(who)
         except Exception as e:
             log.warning('[助理] 给 %s 排应答失败：%s', who, e)
+        if not (content or '').strip():
+            # 图片/视频/表情等消息的文字内容是空的，bot.py 会当成「消息内容为空」丢掉，
+            # 这一批就不会转给同事。补一个占位文字让它进队列；
+            # 转发时按数据库里的原消息发原件，占位文字本身不会出现在转发里。
+            content = _MEDIA_PLACEHOLDER.get(getattr(msg, 'type', ''), '[消息]')
         return content
     if not enabled() or role_of(who) != roles.LEADER or getattr(msg, 'type', '') != 'file':
         return content

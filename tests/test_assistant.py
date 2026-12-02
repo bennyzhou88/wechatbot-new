@@ -773,3 +773,30 @@ def test_assistant_switch_on_at_runtime(tmp_path, monkeypatch):
     assert not integration.enabled() and integration.role_of('王总') == roles.OTHER
     integration._S = None
     integration._deferred = None
+
+
+def test_customer_image_not_dropped_as_empty(tmp_path, monkeypatch):
+    """客户只发一张图片：文字内容是空的，不能被 bot.py 当成「消息内容为空」丢掉。"""
+    integration, wx, _names = _setup_integration(tmp_path, monkeypatch)
+    integration._S.roles.add_customer('客户A')
+    img = types.SimpleNamespace(type='image')
+    assert integration.annotate_incoming(img, '客户A', '') == '[图片]'
+    assert integration.annotate_incoming(types.SimpleNamespace(type='emotion'), '客户A', '') == '[表情]'
+    assert integration.annotate_incoming(img, '客户A', '在吗') == '在吗'     # 有文字就不动
+    assert integration.annotate_incoming(img, '老朋友', '') == ''           # 非客户：原样
+    integration._S = None
+
+
+def test_private_self_ids_no_fallback_to_2(monkeypatch):
+    """新客户刚说一句、窗口里没有「我」的证据时，不能把客户（sender_id 2）当成「我」。"""
+    wxbot = pytest.importorskip('wxbot')
+    rows = [{'sender_id': 2, 'create_time': 100, 'content': '你好'}]
+    # 最近 400 条里我一条没发过（status=2 计数为 0）→ 谁都不是我
+    monkeypatch.setattr(wxbot, 'status_votes', lambda db, u, **kw: {'2': [3, 0]})
+    assert '2' not in wxbot.private_self_ids(object(), 'wxid_c', rows)
+    # 我之前发过（新分片里我是 4，客户是 2）→ 以 400 条的证据为准
+    monkeypatch.setattr(wxbot, 'status_votes', lambda db, u, **kw: {'2': [5, 0], '4': [6, 6]})
+    assert wxbot.private_self_ids(object(), 'wxid_c', rows) == {'4'}
+    # 读不到 status 时保持原来的判定
+    monkeypatch.setattr(wxbot, 'status_votes', lambda db, u, **kw: {})
+    assert wxbot.private_self_ids(object(), 'wxid_c', rows) == {'2'}
