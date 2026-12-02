@@ -2362,6 +2362,103 @@ a:hover { color: var(--vl-accent) !important; }
             })();
 
             // ---------------- 值班同事：名单可保存、下拉单选、选完立即生效 ----------------
+            (function initWechatAccount() {
+                const listEl = document.getElementById('waList');
+                if (!listEl) return;
+                const status = document.getElementById('waStatus');
+                const currentEl = document.getElementById('waCurrent');
+                const refreshBtn = document.getElementById('waRefreshBtn');
+                const clearBtn = document.getElementById('waClearBtn');
+
+                function showStatus(text, isError) {
+                    status.textContent = text;
+                    status.classList.toggle('error', !!isError);
+                }
+                function setCurrent(text) {
+                    currentEl.innerHTML = '';
+                    const b = document.createElement('b');
+                    b.textContent = text || '（未选择）';
+                    currentEl.appendChild(b);
+                }
+                async function post(url, body) {
+                    const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                                   body: JSON.stringify(body) });
+                    const data = await res.json().catch(() => ({}));
+                    if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+                    return data;
+                }
+                function render(accounts) {
+                    listEl.innerHTML = '';
+                    if (!accounts.length) {
+                        listEl.textContent = '没找到已登录的个人微信窗口。请先登录微信并打开主窗口。';
+                        return;
+                    }
+                    accounts.forEach(a => {
+                        const row = document.createElement('div');
+                        row.className = 'duty-row';
+                        row.style.margin = '8px 0';
+                        const info = document.createElement('span');
+                        info.style.flex = '1';
+                        info.textContent = `${a.selected ? '✅ ' : ''}${a.label}  ·  窗口在屏幕 (${a.x}, ${a.y})，${a.w}×${a.h}`;
+                        const flash = document.createElement('button');
+                        flash.type = 'button';
+                        flash.className = 'duty-btn-secondary';
+                        flash.textContent = '闪一下窗口';
+                        flash.addEventListener('click', async () => {
+                            try { await post('/wechat_account_flash', { account: a.account });
+                                  showStatus(`「${a.label}」的微信窗口正在闪`, false); }
+                            catch (err) { showStatus('闪窗口失败：' + err.message, true); }
+                        });
+                        const pick = document.createElement('button');
+                        pick.type = 'button';
+                        pick.textContent = a.selected ? '已选' : '选这个';
+                        pick.disabled = a.selected;
+                        pick.addEventListener('click', async () => {
+                            if (!confirm(`这套程序以后只管「${a.label}」？\n（重启机器人后生效）`)) return;
+                            try {
+                                const d = await post('/wechat_account', { account: a.wxid || a.account });
+                                document.getElementById('waField').value = d.current;
+                                setCurrent(`${a.label}（已保存为 ${d.current}）`);
+                                accounts.forEach(x => x.selected = (x === a));
+                                render(accounts);
+                                showStatus('已保存。请重启机器人生效。', false);
+                            } catch (err) { showStatus('保存失败：' + err.message, true); }
+                        });
+                        row.append(info, flash, pick);
+                        listEl.appendChild(row);
+                    });
+                }
+                async function refresh() {
+                    refreshBtn.disabled = true;
+                    showStatus('正在识别（第一次要读微信数据库，几秒钟）……', false);
+                    try {
+                        const res = await fetch('/wechat_accounts');
+                        const data = await res.json().catch(() => ({}));
+                        if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+                        document.getElementById('waFolder').textContent = data.folder;
+                        document.getElementById('waPort').textContent = data.port;
+                        render(data.accounts);
+                        const sel = data.accounts.find(a => a.selected);
+                        if (data.current && !sel) {
+                            showStatus(`已选的「${data.current}」现在没有在运行（或没登录）。`, true);
+                        } else {
+                            showStatus(`电脑上有 ${data.accounts.length} 个微信在运行。`, false);
+                        }
+                    } catch (err) {
+                        showStatus('识别失败：' + err.message, true);
+                    } finally {
+                        refreshBtn.disabled = false;
+                    }
+                }
+                refreshBtn.addEventListener('click', refresh);
+                clearBtn.addEventListener('click', async () => {
+                    if (!confirm('清空后，电脑上开着多个微信时机器人会拒绝启动。确定清空？')) return;
+                    try { await post('/wechat_account', { account: '' }); document.getElementById('waField').value = '';
+                          setCurrent(''); showStatus('已清空', false); }
+                    catch (err) { showStatus('清空失败：' + err.message, true); }
+                });
+            })();
+
             (function initDutyColleague() {
                 const select = document.getElementById('dutySelect');
                 if (!select) return;
@@ -4160,6 +4257,7 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
                 <li><a href="#" data-target="section-user-list">用户列表</a></li>
                 <li><a href="#" data-target="section-duty-colleague">工作助理 / 值班同事</a></li>
                 <li><a href="#" data-target="section-group-reply">群消息回复</a></li>
+                <li><a href="#" data-target="section-wechat-account">微信账号</a></li>
                 <li><a href="#" data-target="section-prompt-management">Prompt管理</a></li>
                 <li><a href="#" data-target="section-chat-model">Chat 模型配置</a></li>
                 <li><a href="#" data-target="section-image-recognition">图片/表情包识别</a></li>
@@ -4293,6 +4391,29 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
                             <b>选完立即生效</b>，机器人运行中也可以直接切换，不用点「保存配置」。<br>
                             同事收到的转发带编号，例如【#3 客户：张三】。他回「#3 内容」或引用那条转发回复，机器人就把内容转给客户。
                         </small>
+                    </div>
+                </div>
+
+                <div id="section-wechat-account" class="content-panel">
+                    <h2>微信账号</h2>
+                    <small>
+                        电脑上开了<b>两个个人微信</b>时，每套程序只能管其中一个。在这里选<b>这套程序</b>管哪个号。<br>
+                        不确定哪个窗口是哪个号：点「闪一下窗口」，那个微信的窗口和任务栏按钮会闪几下。<br>
+                        选好后<b>重启机器人</b>生效。没选对、或两套程序选了同一个号，机器人会拒绝启动并说明原因，不会拿错号发消息。<br>
+                        只开一个微信时可以不选。
+                    </small>
+                    <div class="form-group">
+                        <label>这套程序（<span id="waFolder">本文件夹</span>，端口 <span id="waPort">{{ config.PORT }}</span>）管理的微信：</label>
+                        <div id="waCurrent" class="duty-status"><b>{{ config.WECHAT_ACCOUNT or "（未选择）" }}</b></div>
+                        <input type="hidden" id="waField" name="WECHAT_ACCOUNT" value="{{ config.WECHAT_ACCOUNT or '' }}">
+                    </div>
+                    <div class="form-group">
+                        <div class="duty-row">
+                            <button type="button" id="waRefreshBtn">识别电脑上正在运行的微信</button>
+                            <button type="button" id="waClearBtn" class="duty-btn-secondary">清空选择</button>
+                        </div>
+                        <div id="waStatus" class="duty-status" aria-live="polite"></div>
+                        <div id="waList"></div>
                     </div>
                 </div>
 

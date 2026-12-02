@@ -71,7 +71,10 @@ from wechatauto.moment import MomentDB
 from wechatauto.param import WxResponse
 from wechatauto import wxlog
 
-from drivers.base import ui_operation
+from drivers.base import install_wechatauto_lock, ui_operation
+
+# wechatauto 的 @uilock 换成跨程序的命名互斥量：两套微信小秘（各管一个号）不会同时抢鼠标/剪贴板
+install_wechatauto_lock()
 
 log = logging.getLogger("wxbot")
 
@@ -1672,3 +1675,53 @@ class WeChat(_BaseWeChat):
         except Exception as e:
             wxlog.warning("VoiceCall 失败 (%s): %s", user_id, e)
             return False
+
+
+# ---------------------------------------------------------------- 绑定指定的微信号
+def create_wechat(target=""):
+    """按 config.py 的 WECHAT_ACCOUNT 绑定一个微信号：窗口和数据库都只认这个号。
+
+    电脑上开了多个微信时，旧做法（WeChat()）是窗口挑最大的、数据库挑最近有消息的，
+    两边可能是不同的号。这里按「窗口 → 进程 → 进程打开的数据库 → 账号」一一对应，
+    认不准就抛 RuntimeError（附上所有正在运行的号），不拿错号收发。
+    """
+    import wechat_accounts as WA
+    from wechatauto.guia import WeChatGUI
+    from wechatauto.db import WeChatDB, extract_image_key_seed
+
+    accounts = WA.running_accounts()
+    acc, err = WA.choose(accounts, target)
+    if acc is None:
+        raise RuntimeError(err)
+    if not WA.claim(acc):
+        raise RuntimeError("%s 已经被另一套微信小秘管着。一个微信号只能由一套程序管理，"
+                           "请检查两套程序 config.py 里的 WECHAT_ACCOUNT 是不是写成了同一个号。"
+                           % acc.label())
+    gui = WeChatGUI(hwnd=acc.hwnd)
+    db = acc.extra.get("db") or WeChatDB(db_dir=acc.db_root, account=acc.account)
+    if db.account != acc.account:
+        raise RuntimeError("数据库账号（%s）和微信窗口账号（%s）对不上" % (db.account, acc.account))
+    if len(accounts) > 1:
+        # 图片密钥：wechatauto 默认从第一个 Weixin.exe 取，多开时要从这个号自己的进程取
+        try:
+            seed = extract_image_key_seed(acc.pid)
+            if seed:
+                db.cfg_dword, db.image_digest = seed
+        except Exception as e:
+            log.warning("读取 %s 的图片密钥失败（转发图片可能不可用）：%s", acc.label(), e)
+    # 微信重启后重新找窗口：只找这个号的窗口，不会挂到另一个号上
+    gui._find_main_window = lambda title=None: WA.find_window_for_account(acc.account)
+
+    def _bound_db():
+        # 发送后回读确认：直接用绑定的库（不再用 open_files 猜，那个在部分电脑上会报拒绝访问）
+        if not gui.pid or WA.account_of_pid(gui.pid) not in (None, (acc.db_root, acc.account)):
+            raise RuntimeError("微信窗口已经不是 %s 的了，请重启机器人" % acc.label())
+        return db
+    gui._get_db = _bound_db
+    # 发送频率按号分开计算（两个号各自的节奏，互不占用额度）
+    _rhythm.STATE_FILE = os.path.join(_rhythm.STATE_DIR, "rhythm_%s.json" % acc.account)
+    wx = WeChat(gui=gui, db=db)
+    wx.account = acc
+    log.info("本程序管理的微信：%s（账号目录 %s，进程 %s）；电脑上共 %d 个微信在运行",
+             acc.label(), acc.account, acc.pid, len(accounts))
+    return wx

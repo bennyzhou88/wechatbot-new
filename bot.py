@@ -34,7 +34,7 @@ import os
 import ctypes
 os.environ["PROJECT_NAME"] = 'iwyxdxl/WeChatBot_WXAUTO_SE'
 # 消息收发由 wxbot 兼容层驱动（wechatauto，适配微信 4.x 自绘渲染）
-from wxbot import (WeChat, is_wechat_asset_url, sanitize_history_profile,
+from wxbot import (WeChat, create_wechat, is_wechat_asset_url, sanitize_history_profile,
                    dedupe_repeated_parts, acquire_instance_lock,
                    release_instance_lock)
 from wechatauto.param import WxParam
@@ -542,11 +542,35 @@ def _release_instance_lock():
 
 _acquire_instance_lock_or_exit()
 
+# 第二套程序（tools/make_copy.py 建的副本）：主程序更新了就提醒同步
+try:
+    from program_copy import outdated_notice as _copy_outdated
+    _notice = _copy_outdated(_BOT_BASE_DIR)
+    if _notice:
+        for _line in _notice.splitlines():
+            logger.warning("\033[33m%s\033[0m" % _line)
+except Exception:
+    pass
+
 # 获取微信窗口对象
 try:
     logger.info("\033[32m正在初始化微信接口...\033[0m")
-    wx = WeChat()
-    logger.info("\033[32m微信接口初始化成功！\033[0m")
+    # 只管 config.py 里 WECHAT_ACCOUNT 指定的号（电脑上开多个微信时，认不准就不启动）
+    wx = create_wechat(get_dynamic_config('WECHAT_ACCOUNT', '') or '')
+    logger.info("\033[32m微信接口初始化成功！管理的微信：%s\033[0m" % wx.account.label())
+    try:
+        ctypes.windll.kernel32.SetConsoleTitleW("微信小秘 - %s" % wx.account.label())
+    except Exception:
+        pass
+except RuntimeError as e:
+    if 'WECHAT_ACCOUNT' in str(e) or '另一套微信小秘' in str(e) or '没找到已登录' in str(e):
+        logger.error("\033[31m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m")
+        logger.error("\033[31m没有启动：不确定这套程序该管哪个微信号\033[0m")
+        for line in str(e).splitlines():
+            logger.error("\033[33m%s\033[0m" % line)
+        logger.error("\033[31m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m")
+        exit(1)
+    raise
 except Exception as e:
     logger.error("\033[31m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m")
     logger.error("\033[31m初始化微信接口失败！\033[0m")

@@ -25,6 +25,8 @@ import ast
 import os
 import subprocess
 import psutil
+import ctypes
+import sys
 import openai
 import tempfile
 import shutil
@@ -408,6 +410,66 @@ def duty_colleague():
         app.logger.error(f"保存值班同事失败: {e}")
         return jsonify({'error': str(e)}), 500
     return jsonify({'options': options, 'current': current})
+
+
+@app.route('/wechat_accounts', methods=['GET'])
+@login_required
+def wechat_accounts_list():
+    """电脑上正在运行的个人微信号（第一次要解密数据库读昵称，几秒）。"""
+    try:
+        import wechat_accounts as WA
+        accs = WA.running_accounts()
+    except Exception as e:
+        app.logger.error(f"识别微信号失败: {e}")
+        return jsonify({'error': f'识别微信号失败：{e}'}), 500
+    cfg = parse_config()
+    current = str(cfg.get('WECHAT_ACCOUNT', '') or '')
+    items = []
+    for a in accs:
+        l, t, r, b = a.rect
+        items.append({'account': a.account, 'wxid': a.wxid, 'nickname': a.nickname,
+                      'label': a.label(), 'pid': a.pid, 'x': l, 'y': t, 'w': r - l, 'h': b - t,
+                      'selected': bool(current) and WA.matches(a, current)})
+    return jsonify({'accounts': items, 'current': current, 'port': cfg.get('PORT', 5000),
+                    'folder': os.path.dirname(os.path.abspath(__file__))})
+
+
+@app.route('/wechat_account', methods=['POST'])
+@login_required
+def wechat_account_save():
+    """选定这套程序管理的微信号（存 wxid，昵称会改、wxid 不会）。重启机器人后生效。"""
+    data = request.get_json(silent=True) or {}
+    value = str(data.get('account', '') or '').strip()[:80]
+    try:
+        cfg = parse_config()
+        if 'WECHAT_ACCOUNT' not in cfg:
+            validate_config()
+        update_config({'WECHAT_ACCOUNT': value})
+    except Exception as e:
+        app.logger.error(f"保存微信账号失败: {e}")
+        return jsonify({'error': str(e)}), 500
+    return jsonify({'current': value})
+
+
+@app.route('/wechat_account_flash', methods=['POST'])
+@login_required
+def wechat_account_flash():
+    """让某个号的微信窗口在任务栏闪几下，方便认出是哪个窗口（不点击、不切换焦点）。"""
+    data = request.get_json(silent=True) or {}
+    try:
+        import wechat_accounts as WA
+        hwnd = WA.find_window_for_account(str(data.get('account', '')))
+        if not hwnd:
+            return jsonify({'error': '没找到这个号的微信窗口'}), 404
+
+        class FLASHWINFO(ctypes.Structure):
+            _fields_ = [('cbSize', ctypes.c_uint), ('hwnd', ctypes.c_void_p), ('dwFlags', ctypes.c_uint),
+                        ('uCount', ctypes.c_uint), ('dwTimeout', ctypes.c_uint)]
+        info = FLASHWINFO(ctypes.sizeof(FLASHWINFO), hwnd, 3, 6, 0)   # 3 = 标题栏 + 任务栏按钮
+        ctypes.windll.user32.FlashWindowEx(ctypes.byref(info))
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+    return jsonify({'ok': True})
 
 
 @app.route('/group_reply', methods=['POST'])
@@ -3799,10 +3861,33 @@ def delete_forum_post_by_id(character_name, post_id):
         app.logger.error(f"删除论坛帖子失败: {e}")
         return False
 
+def other_copy_folder(proc, my_dir=None):
+    """占着端口的进程如果是「另一套」微信小秘（别的文件夹里的配置页/机器人），返回那个文件夹；否则 None。"""
+    my_dir = os.path.normcase(os.path.abspath(my_dir or os.path.dirname(os.path.abspath(__file__))))
+    try:
+        cmd = ' '.join(proc.cmdline())
+    except Exception:
+        cmd = ''
+    if not re.search(r'config_editor|bot\.py|Run\.exe', cmd, re.I):
+        return None
+    try:
+        folder = proc.cwd()
+    except Exception:
+        return None
+    if os.path.normcase(os.path.abspath(folder)) == my_dir:
+        return None
+    return folder
+
+
 def kill_process_using_port(port):
     """
-    检查指定端口是否被占用，如果被占用则结束占用的进程
+    检查指定端口是否被占用，如果被占用则结束占用的进程。
+    但如果占用者是另一套微信小秘（别的文件夹，管另一个微信号），不杀，提示改端口后退出。
     """
+    try:
+        port = int(port)
+    except (TypeError, ValueError):
+        pass
     # 遍历所有连接
     for conn in psutil.net_connections():
         # 由于 config 中 PORT 可能为字符串，转换为 int
@@ -3811,6 +3896,12 @@ def kill_process_using_port(port):
             if conn.status in ('LISTEN', 'LISTENING'):
                 try:
                     proc = psutil.Process(conn.pid)
+                    other = other_copy_folder(proc)
+                    if other:
+                        print(f"\033[31m端口 {port} 正被另一套微信小秘使用（{other}）。\033[0m")
+                        print(f"\033[33m两套程序不能用同一个端口：请用记事本打开本文件夹的 config.py，"
+                              f"把 PORT 改成别的数字（比如 {port + 1 if isinstance(port, int) else 5001}），再重新启动。\033[0m")
+                        sys.exit(1)
                     print(f"检测到端口 {port} 被进程 {conn.pid} 占用，尝试结束该进程……")
                     proc.kill()
                     proc.wait(timeout=3)

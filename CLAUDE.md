@@ -97,7 +97,15 @@
 - wechatauto 自带 `rhythm` 模块，所有点击/按键/发送都经过它：弧线轨迹、`rhythm.point` 控件内随机落点、`nap` 只加长的随机等待、`gate` 发送间隔 + 2 分钟突发上限（状态存 `~/.wechatauto/rhythm.json`，跨进程）。
 - 以前 wxbot.py 设的是 fast 档（光标 3~6 步近乎瞬移）。现在 wxbot.py 注册了自定义 `balanced` 档并设为默认（8~16 步、间隔 1.2~3 秒、15 条/120 秒、冷却 10~25 秒），实测每条只比 fast 多约 0.4 秒。旧版 wechatauto 字段不同时退回 fast。
 - `config.py` 的 `WECHAT_RHYTHM`（DEFAULTS 里有，配置页会自动补键）；环境变量 `WECHATAUTO_RHYTHM` 优先。启动日志打印「拟人节奏档位」。
-- 企业微信开发已暂停（用户 2026-12-02 决定改用两个个人微信）。多开个人微信的分析：wxbot 默认窗口和数据库各自自动挑，两个微信同时开会读写错号——改之前机器人电脑只开一个微信。
+- 企业微信开发已暂停（用户 2026-12-02 决定改用两个个人微信）。
+
+## 两个个人微信 = 两套程序各管一个号（2026-12-02，v2026.12.2.11）
+- 用户选的方案：复制一套程序（`python tools/make_copy.py`，默认放在「<文件夹>-2」，`program_copy.py` 定规则：代码覆盖、prompts 等只补缺、workspace/记忆不复制、config.py 首次复制时 PORT+1 且 WECHAT_ACCOUNT 清空；副本里 `.copy_source.txt` 记主程序位置，主程序版本更新后副本启动会提醒）。副本**不在 Syncthing 里**，代码更新靠在机器人电脑上重跑 make_copy。
+- `wechat_accounts.py`：窗口（标题「微信」、进程 Weixin.exe）→ 进程 → 进程打开的 `…\<账号目录>\db_storage\*.db` → 账号。**psutil.Process.open_files() 在本机会因 `C:\$Extend\$Deleted\…` 拒绝访问整体失败**，所以用 `psutil._psplatform.cext.proc_open_files` 原始列表（wechatauto 的 `guia._get_db` 也用 open_files，同样会失败，已在绑定时替换）。
+- `wxbot.create_wechat(WECHAT_ACCOUNT)`（bot.py 用它代替 `WeChat()`）：`choose()` 认不准就抛错拒绝启动（列出所有号）；命名互斥量 `Local\WechatBot_account_<目录>` 防两套管同一个号；`WeChatGUI(hwnd=)` + `WeChatDB(account=)`；多开时图片密钥从这个号自己的进程取；`gui._find_main_window` 换成只找这个号的窗口；`gui._get_db` 直接返回绑定的库；rhythm 状态文件按号分开。控制台标题「微信小秘 - 昵称（wxid）」。
+- 跨程序界面锁：`drivers/base.py` 的 `UI_MUTEX`（`Local\WechatBot_UI`），`ui_operation` 先 RLock 再互斥量；`install_wechatauto_lock()` 把 wechatauto `LockManager.process_lock` 换成它。
+- 配置页「微信账号」：`/wechat_accounts`（GET 识别）、`/wechat_account`（存 wxid）、`/wechat_account_flash`（FlashWindowEx 闪任务栏）；隐藏字段 `name="WECHAT_ACCOUNT"` 防止 Start Bot 存表单时覆盖。`kill_process_using_port` 遇到另一个文件夹的微信小秘不杀，提示改 PORT 后退出。
+- 本机实测（只有一个微信）：识别 benny（bennyzhou88）、错名拒绝、正确绑定、同号第二进程被拒、闪窗口正常。**两个微信同时开、两套同时收发还没实测。**
 
 ## 运行环境（重要）
 - **机器人实际跑在另一台电脑上**：路径是 `C:\欧兹德工作\AI工作区\GitHub\wechatbot-work`（Python 3.13）。这台电脑上的 `D:\AI工作区\github\wechatbot-work` 是开发目录。
