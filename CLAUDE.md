@@ -107,6 +107,10 @@
 - 配置页「微信账号」：`/wechat_accounts`（GET 识别）、`/wechat_account`（存 wxid）、`/wechat_account_flash`（FlashWindowEx 闪任务栏）；隐藏字段 `name="WECHAT_ACCOUNT"` 防止 Start Bot 存表单时覆盖。`kill_process_using_port` 遇到另一个文件夹的微信小秘不杀，提示改 PORT 后退出。
 - 本机实测（只有一个微信）：识别 benny（bennyzhou88）、错名拒绝、正确绑定、同号第二进程被拒、闪窗口正常。**两个微信同时开、两套同时收发还没实测。**
 
+## Python 版本（2026-12-02，v2026.12.2.12）
+- 必须用 **Python 3.13**（3.14 也行）。3.15 装不上：wechatauto-replica 依赖的 zstandard 没有 cp315 安装包，onnxruntime 也没有。
+- 企业微信的 OCR 依赖单独放在 `requirements-wecom.txt`（pyproject 里是 `[wecom]` 可选依赖）；`tests/test_wecom.py` 没装 numpy 时自动跳过。
+
 ## 运行环境（重要）
 - **机器人实际跑在另一台电脑上**：路径是 `C:\欧兹德工作\AI工作区\GitHub\wechatbot-work`（Python 3.13）。这台电脑上的 `D:\AI工作区\github\wechatbot-work` 是开发目录。
 - 2026-12-02 起两边用 **Syncthing 同步整个文件夹**（有 `.stfolder`）：本机改的代码会自动到机器人电脑；机器人电脑的 `config.py`、`workspace/customer_state.json` 也会同步过来，可以直接读。

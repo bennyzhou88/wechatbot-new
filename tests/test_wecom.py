@@ -5,8 +5,9 @@ import random
 import sys
 import types
 
-import numpy as np
 import pytest
+
+np = pytest.importorskip("numpy")   # 企业微信依赖单独安装（requirements-wecom.txt）
 
 from assistant import settings
 from assistant import wecom as W

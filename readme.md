@@ -1,6 +1,6 @@
 # 微信小秘
 
-![版本](https://img.shields.io/badge/版本-v2026.12.2.11-2ea44f)
+![版本](https://img.shields.io/badge/版本-v2026.12.2.12-2ea44f)
 ![平台](https://img.shields.io/badge/平台-Windows%2010%2F11-0078d6)
 ![微信](https://img.shields.io/badge/微信-4.1.12%2B-07c160)
 ![许可证](https://img.shields.io/badge/许可证-GPL--3.0-blue)
@@ -146,6 +146,7 @@ flowchart LR
 
 版本号格式是 **v年.月.日.序号**：当天每更新一次，序号加 1。
 
+- **v2026.12.2.12**：企业微信的 OCR 依赖（rapidocr / onnxruntime / numpy）挪到 `requirements-wecom.txt`，个人微信安装不再需要它们。请用 **Python 3.13**（3.15 太新，微信底层库依赖的 zstandard、onnxruntime 还没有 3.15 安装包）。
 - **v2026.12.2.11**：支持电脑上开两个个人微信，两套程序各管一个号：
   - 配置页新增「微信账号」：识别正在运行的微信号、「闪一下窗口」认窗口、选这套程序管哪个号（`WECHAT_ACCOUNT`）；
   - 窗口和数据库都按「窗口 → 进程 → 进程打开的数据库」绑定到同一个号；开了多个微信没选、选的号没在运行、两套选了同一个号，都拒绝启动并说明原因；

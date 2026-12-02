@@ -22,9 +22,9 @@ lxml
 # 按模板生成 Excel
 openpyxl
 
-# ==================== 企业微信（截图 + 本地离线 OCR）====================
-# rapidocr 是 rapidocr_onnxruntime 的新包名，支持 Python 3.13/3.14
-rapidocr
-onnxruntime
-numpy
+# 两个微信同时运行时的跨程序界面锁、按账号防重复（Windows 命名互斥量）
 pywin32
+
+# 企业微信（截图 + 本地 OCR）已暂停，它的依赖 rapidocr / onnxruntime / numpy
+# 单独放在 requirements-wecom.txt，不影响个人微信安装
+# （onnxruntime 暂时没有 Python 3.15 的安装包）。
