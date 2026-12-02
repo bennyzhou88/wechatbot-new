@@ -914,12 +914,26 @@ class WxMessage:
             return value
         return prefix or ""
 
+    _nick_refreshed = {}     # id(db) -> 上次刷新昵称表的时间
+
     def _nickname_of(self, wxid):
-        """wxid -> 备注/昵称（进程内缓存，逐条查 contact.db 太贵）。"""
+        """wxid -> 备注/昵称（进程内缓存，逐条查 contact.db 太贵）。
+
+        缓存是启动时读的：机器人运行中新进群的人、新建的群里的人不在里面，
+        查不到时重新读一次昵称表（最多 60 秒一次）。
+        """
         if not wxid:
             return ""
         try:
-            return self._db.nickname_map().get(wxid, "") or ""
+            name = self._db.nickname_map().get(wxid, "") or ""
+            if name:
+                return name
+            key = id(self._db)
+            now = time.time()
+            if now - WxMessage._nick_refreshed.get(key, 0) >= 60:
+                WxMessage._nick_refreshed[key] = now
+                name = self._db.nickname_map(refresh=True).get(wxid, "") or ""
+            return name
         except Exception:
             return ""
 

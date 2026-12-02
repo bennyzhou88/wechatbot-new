@@ -153,7 +153,8 @@ class _State:
         messenger.on_sent.append(self.desk.record_bot_send)
         self.group = GroupDesk(messenger)
         self.group.ack_writer = self.desk.ack_writer
-        self.group_names = {}        # 群 username -> 群名（缓存，省得每次扫描都查库）
+        self.group_names = {}        # 群 username -> (群名, 查的时间)；60 秒后重查
+        self.group_listen_fail = {}  # 群名 -> 上次监听失败的时间
         self.wecom = None            # 企业微信桥接（WECOM_ENABLE 打开后才有）
         self._agent = None
         self._agent_lock = threading.Lock()
@@ -368,31 +369,48 @@ def listen_customer_groups(rows, nickname_of):
     if not enabled():
         return []
     added = []
+    now = time.time()
+    recheck = _GROUP_RECHECK_SECONDS
     for row in rows or []:
         u = row.get('username') or ''
         if not u.endswith('@chatroom'):
             continue
-        name = _S.group_names.get(u)
-        if name is None:
+        # 群名缓存一段时间后重新查：机器人运行中新建的群，刚出现时库里可能还没有群名
+        # （或者还是默认的「张三、李四…」），改名后要能认出来。
+        cached = _S.group_names.get(u)
+        if cached is None or now - cached[1] >= recheck:
             try:
                 name = nickname_of(u) or ''
             except Exception:
                 name = ''
-            _S.group_names[u] = name
+            if name == u:               # 库里还没有这个群：get_nickname 原样返回 id
+                name = ''
+            _S.group_names[u] = (name, now)
+        else:
+            name = cached[0]
         if not name or name in _S.user_names or not group_matches(name):
             continue
+        fails = _S.group_listen_fail.get(name)
+        if fails and now - fails < recheck:
+            continue                    # 刚失败过，过一会儿再试，不要每次扫描都试
         try:
             ok = _S.add_listen(name)
         except Exception as e:
             log.warning('[助理] 监听客户群 %s 出错：%s', name, e)
             ok = False
         if ok:
+            _S.group_listen_fail.pop(name, None)
             _S.user_names.append(name)
             added.append(name)
             log.info('[助理] 开始监听客户群：%s', name)
         else:
-            _S.group_names[u] = ''      # 监听不上（名字重复等），别每次扫描都重试
+            if name not in _S.group_listen_fail:
+                log.warning('[助理] 客户群 %s 暂时监听不上，%d 秒后再试', name, recheck)
+            _S.group_listen_fail[name] = now
     return added
+
+
+_GROUP_RECHECK_SECONDS = 60
 
 
 def on_group_message(msg, who, sender, content):

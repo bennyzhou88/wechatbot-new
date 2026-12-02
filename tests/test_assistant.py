@@ -980,6 +980,31 @@ def test_group_hook_in_integration(tmp_path, monkeypatch):
     assert integration.listen_customer_groups(rows, nick) == ['EWE 悉尼群']
     assert 'EWE 悉尼群' in wx.listening and '家人群' not in wx.listening
     assert integration.listen_customer_groups(rows, nick) == []                     # 不重复加
+    # 机器人运行中新建的群：刚出现时库里还没群名（get_nickname 原样返回 id）/ 还是默认名，
+    # 改名后过一会儿重查就能接上，不用重启机器人
+    names3 = {'3@chatroom': '3@chatroom'}
+    rows3 = [{'username': '3@chatroom'}]
+    clock = [1000.0]
+    monkeypatch.setattr(integration.time, 'time', lambda: clock[0])
+    assert integration.listen_customer_groups(rows3, names3.get) == []
+    names3['3@chatroom'] = '张三、李四'
+    clock[0] += 61
+    assert integration.listen_customer_groups(rows3, names3.get) == []
+    names3['3@chatroom'] = 'EWE 新客户群'
+    clock[0] += 10
+    assert integration.listen_customer_groups(rows3, names3.get) == []              # 还没到重查时间
+    clock[0] += 55
+    assert integration.listen_customer_groups(rows3, names3.get) == ['EWE 新客户群']
+    # 监听失败的群：过一会儿再试，不是永远放弃
+    wx_add = integration._S.add_listen
+    integration._S.add_listen = lambda name: False
+    rows4, names4 = [{'username': '4@chatroom'}], {'4@chatroom': 'EWE 四群'}.get
+    assert integration.listen_customer_groups(rows4, names4) == []
+    integration._S.add_listen = wx_add
+    clock[0] += 5
+    assert integration.listen_customer_groups(rows4, names4) == []                  # 刚失败，先不试
+    clock[0] += 60
+    assert integration.listen_customer_groups(rows4, names4) == ['EWE 四群']
     integration._S = None
 
 
