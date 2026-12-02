@@ -1,6 +1,6 @@
 # 微信小秘
 
-![版本](https://img.shields.io/badge/版本-v2026.12.2.6-2ea44f)
+![版本](https://img.shields.io/badge/版本-v2026.12.2.7-2ea44f)
 ![平台](https://img.shields.io/badge/平台-Windows%2010%2F11-0078d6)
 ![微信](https://img.shields.io/badge/微信-4.1.12%2B-07c160)
 ![许可证](https://img.shields.io/badge/许可证-GPL--3.0-blue)
@@ -146,6 +146,7 @@ flowchart LR
 
 版本号格式是 **v年.月.日.序号**：当天每更新一次，序号加 1。
 
+- **v2026.12.2.7**：删除上游遗留的不文明提示语（配置页启动提示、旧页面标题）。
 - **v2026.12.2.6**：
   - 新增「群消息回复」：指定前缀的客户群里，客户说话后员工 30 秒内没回，机器人 @客户 回一句；员工名单可在配置页增删；
   - 机器人日志另存到 `workspace/logs/`。
