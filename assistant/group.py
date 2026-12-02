@@ -51,8 +51,14 @@ def staff_names():
 
 
 class GroupDesk:
-    def __init__(self, messenger, clock=time.time, scheduler=None, rng=random):
+    def __init__(self, messenger, clock=time.time, scheduler=None, rng=random,
+                 is_staff=None, on_replied=None):
+        """is_staff(名字) -> bool：谁算员工（默认看名单；企业微信还看「@公司名」后缀）。
+        on_replied(群, 客户, 客户说的话列表, 第一条的时间, 机器人回的话)：机器人回完之后调用（转给值班同事）。
+        """
         self.m = messenger
+        self.is_staff = is_staff or (lambda name: name in staff_names())
+        self.on_replied = on_replied
         self.clock = clock
         self.scheduler = scheduler or _timer
         self.rng = rng
@@ -93,7 +99,7 @@ class GroupDesk:
     def on_message(self, group, sender, text):
         """群里别人发的一条消息。返回 'staff' / 'scheduled' / 'merged'。"""
         sender = (sender or '').strip()
-        if sender in staff_names():
+        if self.is_staff(sender):
             self._staff_spoke(group, sender, text)
             log.info('[助理] 群「%s」里员工 %s 说话了，这个群里等待中的客户消息不再自动回复', group, sender)
             return 'staff'
@@ -146,6 +152,11 @@ class GroupDesk:
             self._remember(group, '我', text)
             with self._lock:
                 self._last_reply[key] = now
+            if self.on_replied:
+                try:
+                    self.on_replied(group, sender, list(p['texts']), p['first'], text)
+                except Exception:
+                    log.exception('群「%s」回复后转发失败', group)
             return kind
         except Exception:
             log.exception('群「%s」自动回复 %s 失败', group, sender)

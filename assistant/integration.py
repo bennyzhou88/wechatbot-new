@@ -150,6 +150,7 @@ class _State:
         self.group = GroupDesk(messenger)
         self.group.ack_writer = self.desk.ack_writer
         self.group_names = {}        # 群 username -> 群名（缓存，省得每次扫描都查库）
+        self.wecom = None            # 企业微信桥接（WECOM_ENABLE 打开后才有）
         self._agent = None
         self._agent_lock = threading.Lock()
         self.watcher = None
@@ -226,7 +227,47 @@ def setup(wx, get_config, user_names, add_listen, sending_guard, llm_factory):
                 on_scan=lambda rows: listen_customer_groups(rows, db.get_nickname))
             _S.watcher.start()
             log.info('[助理] 新客户自动发现已启动')
+    threading.Thread(target=_watch_wecom_switch, name='wecom-switch', daemon=True).start()
     return _S
+
+
+# ---------------------------------------------------------------- 企业微信
+def _watch_wecom_switch():
+    """WECOM_ENABLE 打开时启动企业微信轮询（运行中打开也行）；关掉时轮询自己停下。"""
+    while _S is not None:
+        if _S.wecom is None and enabled() and settings.get('WECOM_ENABLE'):
+            try:
+                start_wecom()
+            except Exception as e:
+                log.error('[助理] 企业微信启动失败：%s', e, exc_info=True)
+                return
+        time.sleep(5)
+
+
+def start_wecom(driver=None):
+    """创建企业微信驱动和桥接，开始轮询。driver 可传假的（测试用）。"""
+    from .wecom import WecomBridge
+    if driver is None:
+        from drivers.wecom_driver import WecomDriver
+        driver = WecomDriver(
+            prefixes=lambda: settings.get_list('WECOM_GROUP_PREFIXES'),
+            enabled=lambda: bool(enabled() and settings.get('WECOM_ENABLE')),
+            poll_seconds=lambda: settings.get_float('WECOM_POLL_SECONDS'),
+            real_at=lambda: bool(settings.get('WECOM_REAL_AT')))
+
+    def agent_factory(messenger):
+        from .agent import LeaderAgent
+        client, model = _S.llm_factory()
+        return LeaderAgent(messenger, client, model)
+
+    bridge = WecomBridge(driver, personal_messenger=_S.m, ack_writer=_S.desk.ack_writer,
+                         agent_factory=agent_factory)
+    _S.wecom = bridge
+    driver.start(bridge.on_message)
+    log.info('[助理] 企业微信已接入。客户群前缀：%s；转发渠道：%s',
+             settings.get_list('WECOM_GROUP_PREFIXES') or '（未配置）',
+             settings.get('WECOM_FORWARD_CHANNEL') or '不转发')
+    return bridge
 
 
 _deferred = None            # 启动时总开关关着：留着 setup 的参数，打开时再启动

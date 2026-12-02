@@ -85,7 +85,13 @@
 - 用户要求：企业微信（5.0.13.8035）和个人微信做成同一个程序，共用 `assistant/`。场景：前缀匹配的外部客户群（客户名后缀 `@微信`，员工 `@公司名` 或在忽略名单，领导用个人微信在群里）；30 秒无员工回复就 @客户 AI 应答，并整理转发给值班同事（企微内或个微）；领导在群里交代的任务走领导任务助理。
 - 已做：`drivers/base.py`（`UnifiedMessage`、`ChatDriver`、全局界面锁 `ui_operation()`，用 RLock 防同线程套锁卡死）；`wxbot.WeChat.SendMsg/SendFiles` 已包锁；`drivers/wechat_driver.py` 薄包装；`drivers/wecom_driver.py` 只有找窗口和后台截图；`tools/inspect_wecom.py` 只读探测（输出到 `workspace/wecom_probe/`）。测试 `tests/test_drivers.py`。
 - **探测结论（开发机实测）**：聊天界面自绘，UIA 只有 3 个空控件，MSAA 也读不到会话/消息/输入框；子窗口的 Qt 是邮件、CEF 是文档。**uiautomation 方案不可行**。PrintWindow 后台截图可用；Windows 自带 OCR 中文错字多（还有水印干扰）。
-- 待用户定：读消息走「截图 + 更准的离线 OCR（如 RapidOCR）+ 红点颜色识别」还是「读本地加密数据库」；企业微信要登录在机器人那台电脑上。
+- 用户选了截图识别（v2026.12.2.9）。要求：轮询只用本地免费 OCR，不调云端大模型；区域按窗口比例，不写死像素。
+  - `drivers/wecom_vision.py`：比例分区（`DEFAULT_LAYOUT`，开发机 986×650 实测）+ `workspace/wecom_layout.json` 覆盖；`LocalOcr`（优先 `rapidocr` 新包，`rapidocr_onnxruntime` 新版不支持 3.13+）；红点按像素颜色（只在 `badge_zone`，避开左侧导航栏）；会话列表/标题/聊天区解析（灰色字=发送人列，缩进的字=图片内容记「[图片]」，浅色=水印丢掉）；`new_messages` 按上次内容的尾巴对齐找新消息。
+  - `drivers/human.py`：贝塞尔轨迹+抖动移动鼠标、框内高斯随机落点、高斯停顿、剪贴板文字/文件（CF_HDROP）+ Ctrl+V。
+  - `drivers/wecom_driver.py`：每次操作现找窗口（不缓存 HWND）；`poll_once`：红点变了才 OCR 会话列表，前缀匹配的未读群点进去（先核对标题），当前群画面 hash 变了才 OCR 聊天区；第一次看到的群只记基线。发送：锁 → 激活 → 确认标题（不对就点会话/用搜索框）→ 点输入框 → 粘贴 → OCR 校验输入框 → 回车。自己发的回流用模糊匹配排除。
+  - `assistant/wecom.py`：`classify_sender`（领导先判，名字去掉 @ 后缀比 LEADER_LIST；员工名单/值班同事/「@非微信」后缀=员工；其它=客户）；`WecomBridge` 复用 `GroupDesk`（新增 `is_staff`、`on_replied` 钩子），回复后按 `WECOM_FORWARD_CHANNEL` 转给值班同事；领导消息合并后交 `LeaderAgent`，群名当「领导」，结果发回群。`integration.setup` 起线程，`WECOM_ENABLE` 打开就 `start_wecom()`。
+  - `tools/calibrate_wecom.py`：画框预览 + 写 json（`--auto` 按颜色微调会话列表右边界和输入框，`--set` 手动改）。
+  - 开发机只读实测：红点 4 个全对、会话名/标题全对、无变化时一次轮询 0.07 秒、首次 4 秒（加载模型）。**点击、粘贴发送、真 @、发文件都没实机测过**；纯图片（没字）认不出；配置页还没有企业微信设置页（改 config.py）。
 
 ## 运行环境（重要）
 - **机器人实际跑在另一台电脑上**：路径是 `C:\欧兹德工作\AI工作区\GitHub\wechatbot-work`（Python 3.13）。这台电脑上的 `D:\AI工作区\github\wechatbot-work` 是开发目录。

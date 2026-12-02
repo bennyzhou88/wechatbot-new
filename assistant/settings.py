@@ -72,6 +72,22 @@ DEFAULTS = {
     # 员工在群里聊过之后多少分钟内，机器人不插嘴（说明有人在跟）
     'GROUP_STAFF_ACTIVE_MINUTES': 10,
 
+    # ---- 企业微信（截图 + 本地 OCR 控制企业微信 PC 端，见 drivers/wecom_driver.py）----
+    # 总开关。打开后机器人轮询企业微信（运行中切换几秒内生效）。需要 pip install rapidocr onnxruntime
+    'WECOM_ENABLE': False,
+    # 企业微信里要自动应答的外部客户群：群名以这些开头（如 ['EWE']）
+    'WECOM_GROUP_PREFIXES': [],
+    # 企业微信群里的员工名单（他们说话不算客户；名字带「@公司名」后缀的自动算员工）
+    'WECOM_STAFF_LIST': [],
+    # 客户群消息机器人回复后，整理好转给谁：'wechat' = 个人微信的值班同事（CUSTOMER_FORWARD_TARGET）；
+    # 'wecom' = 企业微信里的 WECOM_FORWARD_TARGET（人或群）；'' = 不转
+    'WECOM_FORWARD_CHANNEL': 'wechat',
+    'WECOM_FORWARD_TARGET': '',
+    # 多少秒看一次企业微信（红点检测只要几毫秒，OCR 只在有变化时才跑）
+    'WECOM_POLL_SECONDS': 3,
+    # True = 用企业微信的「@ 成员」弹窗真 @（还没实机验证）；False = 在文字前写「@名字」
+    'WECOM_REAL_AT': False,
+
     # ---- 领导任务 ----
     # 领导停止输入多少秒后才开始干活（领导常连发几条指示 + 转发订单）
     'LEADER_MERGE_WAIT_SECONDS': 20,

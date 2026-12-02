@@ -21,3 +21,10 @@ lxml
 # ==================== 工作助理 ====================
 # 按模板生成 Excel
 openpyxl
+
+# ==================== 企业微信（截图 + 本地离线 OCR）====================
+# rapidocr 是 rapidocr_onnxruntime 的新包名，支持 Python 3.13/3.14
+rapidocr
+onnxruntime
+numpy
+pywin32
