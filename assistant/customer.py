@@ -3,7 +3,8 @@
 
 规则（按你的业务定的，先简单、可预期）：
   1. 新好友 → 发一句打招呼（每人只发一次）。
-  2. 客户来消息 → 冷却期内只回一次"在的，请稍等"之类的应答。
+  2. 客户来消息 → AI 模式（默认）：每批消息由 AI 按内容回一句"收到/稍等"（不答业务，
+     两次至少隔 CUSTOMER_AI_ACK_MIN_GAP_SECONDS）；fixed 模式：冷却期内只回一次固定应答语。
      从客户第一条消息算起，在 CUSTOMER_ACK_DELAY_MIN~MAX 秒（默认 10~25）之间随机回，
      不等客户打完字（转给同事才需要等客户打完）。
   3. 真人（你本人，或同事通过机器人转发了答复）刚接手 → 机器人不再回应答语，
@@ -59,6 +60,11 @@ class CustomerDesk:
             settings.work_dir(), 'customer_state.json')
         self._state = self._load()
         self._recent_bot_sends = {}   # who -> [(time, text)]
+        # AI 应答：ack_writer(对话上下文行, 客户这次的消息) -> 一句话 / None。
+        # 由 integration 注入；没有就只用固定应答语
+        self.ack_writer = None
+        self._dialog = {}             # who -> [(time, '客户'/'我', text)]，只在内存里，给 AI 当上下文
+        self._seen = {}               # who -> 最近一次在收消息时（annotate_incoming）登记的时间
 
     # ------------------------------------------------------------ 状态
     def _load(self):
@@ -103,6 +109,7 @@ class CustomerDesk:
         ok = self._send(who, text)
         if ok is False:
             return False, f'转给 {who}（#{ticket}）失败，请人工处理。'
+        self._remember(who, '我', text)
         return True, f'已转给 {who}（#{ticket}）'
 
     def _save(self):
@@ -145,30 +152,82 @@ class CustomerDesk:
         return self.m.send_text(who, text)
 
     # ------------------------------------------------------------ 应答（"在的，请稍等"）
+    def _ai_mode(self):
+        return self.ack_writer is not None and \
+            str(settings.get('CUSTOMER_ACK_MODE') or '').strip().lower() == 'ai'
+
+    def _remember(self, who, role, text):
+        text = (text or '').strip()
+        if not text:
+            return
+        now = self.clock()
+        lst = [x for x in self._dialog.get(who, []) if now - x[0] < 2 * 3600][-11:]
+        lst.append((now, role, text))
+        self._dialog[who] = lst
+
     def ack_delay(self, lag=0.0):
         """从客户发消息算起，在 [MIN, MAX] 秒之间随机一个时刻应答。
 
         lag：发现这条消息时已经过去了多少秒（最坏情况），从等待时间里扣掉，保证不超过 MAX。
+        AI 模式还要给模型留出思考时间（最多 CUSTOMER_ACK_AI_TIMEOUT_SECONDS），
+        所以到点时刻的上限再往前挪这么多。
         """
         lo = max(0.0, settings.get_float('CUSTOMER_ACK_DELAY_MIN_SECONDS'))
         hi = max(lo, settings.get_float('CUSTOMER_ACK_DELAY_MAX_SECONDS'))
+        if self._ai_mode():
+            hi = max(lo, hi - max(0.0, settings.get_float('CUSTOMER_ACK_AI_TIMEOUT_SECONDS')))
         d = self.rng.uniform(lo, hi) - max(0.0, lag)
         return max(1.0, min(d, hi - max(0.0, lag)))
 
-    def schedule_ack(self, who, is_new_friend=False, lag=0.0):
-        """客户来消息时排一次应答。已经排着的不重复排（客户分几段发也只应答一次）。"""
+    def schedule_ack(self, who, is_new_friend=False, lag=0.0, text=None, texts=None):
+        """客户来消息时排一次应答。已经排着的不重复排（客户分几段发也只应答一次）。
+
+        text：收消息时（annotate_incoming）登记的这一条；texts：没经过登记的一批（新会话补处理）。
+        """
         with self._lock:
+            if text is not None:
+                self._seen[who] = self.clock()
+                self._remember(who, '客户', text)
+            new = [t for t in ([text] if text is not None else (texts or [])) if (t or '').strip()]
+            if text is None:
+                for t in new:
+                    self._remember(who, '客户', t)
             p = self._pending_ack.get(who)
             if p is not None:
                 p['new_friend'] = p['new_friend'] or is_new_friend
+                p['texts'].extend(new)
                 return 'ack_scheduled'
-            self._pending_ack[who] = {'new_friend': is_new_friend}
+            self._pending_ack[who] = {'new_friend': is_new_friend, 'texts': new}
         return self.scheduler(self.ack_delay(lag), lambda: self._fire_ack(who))
+
+    def _ai_ack_text(self, who, texts):
+        """让 AI 写一句应答。返回文字；'' 表示 AI 认为不用回；None 表示 AI 不可用/出错。"""
+        if not self._ai_mode() or not texts:
+            return None
+        n = len(texts)
+        context = [f'{role}：{t}' for _ts, role, t in self._dialog.get(who, [])][:-n or None]
+        try:
+            reply = self.ack_writer(context, list(texts))
+        except Exception as e:
+            log.warning('AI 应答失败，改用固定应答语：%s', e)
+            return None
+        reply = (reply or '').strip()
+        if '</think>' in reply:
+            reply = reply.split('</think>', 1)[1].strip()
+        reply = reply.strip().splitlines()[0].strip().strip('"“”\'「」') if reply.strip() else ''
+        if not reply:
+            return None
+        if reply.replace('。', '').replace('.', '') in ('不回复', '[不回复]', '（不回复）'):
+            return ''
+        if len(reply) > 60:      # 跑题、长篇大论：不发，用固定应答语
+            log.warning('AI 应答太长，改用固定应答语：%s', reply[:80])
+            return None
+        return reply
 
     def _fire_ack(self, who):
         """到点了：按当时的情况决定打招呼 / 应答 / 不说话。"""
         with self._lock:
-            p = self._pending_ack.pop(who, None) or {'new_friend': False}
+            p = self._pending_ack.pop(who, None) or {'new_friend': False, 'texts': []}
         try:
             now = self.clock()
             if self.human_active(who):
@@ -177,21 +236,35 @@ class CustomerDesk:
             if p['new_friend'] and not self._state['greeted'].get(who):
                 greeting = settings.get('CUSTOMER_GREETING')
                 if greeting and self._send(who, greeting, delay=False) is not False:
+                    self._remember(who, '我', greeting)
                     with self._lock:
                         self._state['greeted'][who] = now
                         self._state['last_ack'][who] = now
                         self._save()
                     return 'greet'
                 return None
-            cooldown = settings.get_float('CUSTOMER_ACK_COOLDOWN_MINUTES') * 60
-            if now - self._state['last_ack'].get(who, 0) < cooldown:
+            last = self._state['last_ack'].get(who, 0)
+            text = None
+            if self._ai_mode():
+                # AI 模式：客户每发一批消息都回一句（按内容回），只是别刷屏
+                if now - last < settings.get_float('CUSTOMER_AI_ACK_MIN_GAP_SECONDS'):
+                    return None
+                text = self._ai_ack_text(who, p.get('texts') or [])
+                if text == '':
+                    log.info('AI 判断 %s 这句不用回', who)
+                    return 'skip_ack:ai'
+            elif now - last < settings.get_float('CUSTOMER_ACK_COOLDOWN_MINUTES') * 60:
                 return None
-            acks = settings.get_list('CUSTOMER_ACK_MESSAGES')
-            if acks and self._send(who, self.rng.choice(acks), delay=False) is not False:
+            kind = 'ai_ack' if text else 'ack'
+            if not text:
+                acks = settings.get_list('CUSTOMER_ACK_MESSAGES')
+                text = self.rng.choice(acks) if acks else ''
+            if text and self._send(who, text, delay=False) is not False:
+                self._remember(who, '我', text)
                 with self._lock:
                     self._state['last_ack'][who] = now
                     self._save()
-                return 'ack'
+                return kind
             return None
         except Exception:
             log.exception('给 %s 发应答失败', who)
@@ -206,9 +279,12 @@ class CustomerDesk:
         actions = []
         texts = [strip_timestamp(x) for x in messages if strip_timestamp(x)]
 
-        act = self.schedule_ack(who, is_new_friend=is_new_friend, lag=lag)
-        if act:
-            actions.append(act)
+        # 收消息时已经排过应答的不再排（否则同一批消息会应答两次）；
+        # 新会话的第一批消息没经过收消息钩子，这里补排
+        if is_new_friend or self.clock() - self._seen.get(who, 0) > 120:
+            act = self.schedule_ack(who, is_new_friend=is_new_friend, lag=lag, texts=texts)
+            if act:
+                actions.append(act)
 
         target = settings.get('CUSTOMER_FORWARD_TARGET') or settings.get('OWNER_NOTIFY_TARGET')
         if target and target != who:

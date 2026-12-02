@@ -788,6 +788,74 @@ def test_customer_image_not_dropped_as_empty(tmp_path, monkeypatch):
     integration._S = None
 
 
+def test_ai_ack_replies_to_each_batch_with_context(tmp_path):
+    clock = Clock()
+    m, desk = _desk(tmp_path, clock)
+    calls = []
+
+    def writer(context, new):
+        calls.append((list(context), list(new)))
+        return '「您好，在的～请问有什么可以帮您？」' if len(calls) == 1 else '收到图片啦，我帮您看一下～'
+    desk.ack_writer = writer
+    desk.schedule_ack('客户A', text='Hello')
+    assert m.sent == [('客户A', 'text', '您好，在的～请问有什么可以帮您？')]     # 引号去掉
+    assert calls[0] == ([], ['Hello'])
+    # 一分钟后客户发问题+图片：也要回，而且 AI 能看到前面的对话
+    clock.t += 60
+    desk.schedule_ack('客户A', text='你们有没有这个奶粉？')
+    m.sent.clear()
+    clock.t += 50
+    desk.schedule_ack('客户A', text='[图片]')
+    assert m.sent == [('客户A', 'text', '收到图片啦，我帮您看一下～')]
+    ctx, new = calls[-1]
+    assert ctx[:2] == ['客户：Hello', '我：您好，在的～请问有什么可以帮您？'] and new == ['[图片]']
+    # 45 秒内又来一批：不刷屏
+    m.sent.clear()
+    clock.t += 10
+    desk.schedule_ack('客户A', text='在吗')
+    assert m.sent == []
+    # 同一批里客户接着说的话不再触发应答（收消息时排过，handle 不重复排）
+    assert desk.handle('客户A', ['在吗']) == ['notify']
+
+
+def test_ai_ack_fallbacks(tmp_path):
+    clock = Clock()
+    m, desk = _desk(tmp_path, clock)
+
+    def broken(context, new):
+        raise TimeoutError('模型超时')
+    desk.ack_writer = broken
+    desk.schedule_ack('客户A', text='你好')
+    assert m.sent[0][2] in settings.DEFAULTS['CUSTOMER_ACK_MESSAGES']     # 出错 → 固定应答语
+    m.sent.clear()
+    clock.t += 100
+    desk.ack_writer = lambda c, n: '不回复'
+    desk.schedule_ack('客户A', text='嗯')
+    assert m.sent == []                                                  # AI 判断不用回
+    clock.t += 100
+    desk.ack_writer = lambda c, n: '这款奶粉 299 元，' + '详细说明' * 20
+    desk.schedule_ack('客户A', text='多少钱')
+    assert m.sent[0][2] in settings.DEFAULTS['CUSTOMER_ACK_MESSAGES']     # 太长/跑题 → 固定应答语
+    # AI 模式给模型留出时间：到点时刻最晚 25-6=19 秒
+    import random
+    desk.rng = random.Random(3)
+    assert max(desk.ack_delay() for _ in range(300)) <= 19
+
+
+def test_make_ack_writer_uses_prompt_file(tmp_path, monkeypatch):
+    from assistant import integration
+    prompt = tmp_path / '客服应答.md'
+    prompt.write_text('你是前台，只回一句。', encoding='utf-8')
+    monkeypatch.setattr(integration, 'ACK_PROMPT_FILE', str(prompt))
+    llm = ScriptedLLM(['在的，马上帮您看～'])
+    write = integration.make_ack_writer(lambda: (llm, 'chat-model'))
+    assert write(['客户：Hello'], ['[图片]']) == '在的，马上帮您看～'
+    sent = llm.calls[0]
+    assert sent['model'] == 'chat-model'
+    assert sent['messages'][0] == {'role': 'system', 'content': '你是前台，只回一句。'}
+    assert '客户：Hello' in sent['messages'][1]['content'] and '[图片]' in sent['messages'][1]['content']
+
+
 def test_dual_time_shanghai_sydney():
     import datetime as dt
     from assistant.timezones import dual_stamp

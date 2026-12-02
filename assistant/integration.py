@@ -87,6 +87,45 @@ class BotMessenger:
             return ''
 
 
+ACK_PROMPT_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                               'prompts', '客服应答.md')
+_FALLBACK_ACK_PROMPT = ('你是公司微信客服的前台，只用一句不超过 25 个字的话告诉客户消息收到了、马上回复。'
+                        '不回答任何具体业务（价格、库存、时间），不自称机器人。只输出那句话。')
+
+
+def load_ack_prompt():
+    """客服应答的提示词：prompts/客服应答.md（配置页的 Prompt 编辑里能改，改完下一条消息就生效）。"""
+    try:
+        with open(ACK_PROMPT_FILE, 'r', encoding='utf-8') as f:
+            text = f.read().strip()
+        return text or _FALLBACK_ACK_PROMPT
+    except OSError:
+        return _FALLBACK_ACK_PROMPT
+
+
+def make_ack_writer(llm_factory):
+    """返回 ack_writer(context_lines, new_texts) -> 一句话。用 Chat 模型（或 CUSTOMER_ACK_MODEL）。"""
+    def write(context_lines, new_texts):
+        client, model = llm_factory()
+        model = (settings.get('CUSTOMER_ACK_MODEL') or '').strip() or model
+        timeout = max(1.0, settings.get_float('CUSTOMER_ACK_AI_TIMEOUT_SECONDS'))
+        try:
+            client = client.with_options(timeout=timeout, max_retries=0)
+        except Exception:
+            pass
+        parts = []
+        if context_lines:
+            parts.append('前面的对话（时间顺序）：\n' + '\n'.join(context_lines))
+        parts.append('客户刚发来的消息：\n' + '\n'.join(new_texts))
+        parts.append('请写出这次发给客户的那一句话。')
+        resp = client.chat.completions.create(
+            model=model, temperature=0.8, max_tokens=200,
+            messages=[{'role': 'system', 'content': load_ack_prompt()},
+                      {'role': 'user', 'content': '\n\n'.join(parts)}])
+        return resp.choices[0].message.content or ''
+    return write
+
+
 class _State:
     def __init__(self, wx, messenger, user_names, add_listen, llm_factory):
         self.wx = wx
@@ -96,6 +135,7 @@ class _State:
         self.llm_factory = llm_factory
         self.roles = roles.RoleBook()
         self.desk = CustomerDesk(messenger)
+        self.desk.ack_writer = make_ack_writer(llm_factory)
         messenger.on_sent.append(self.desk.record_bot_send)
         self._agent = None
         self._agent_lock = threading.Lock()
@@ -279,15 +319,15 @@ def annotate_incoming(msg, who, content):
     领导发来的文件：找到本地路径，复制到工作目录，告诉智能体在哪。
     """
     if enabled() and role_of(who) == roles.CUSTOMER:
-        try:
-            _S.desk.schedule_ack(who)
-        except Exception as e:
-            log.warning('[助理] 给 %s 排应答失败：%s', who, e)
         if not (content or '').strip():
             # 图片/视频/表情等消息的文字内容是空的，bot.py 会当成「消息内容为空」丢掉，
             # 这一批就不会转给同事。补一个占位文字让它进队列；
             # 转发时按数据库里的原消息发原件，占位文字本身不会出现在转发里。
             content = _MEDIA_PLACEHOLDER.get(getattr(msg, 'type', ''), '[消息]')
+        try:
+            _S.desk.schedule_ack(who, text=content)
+        except Exception as e:
+            log.warning('[助理] 给 %s 排应答失败：%s', who, e)
         return content
     if not enabled() or role_of(who) != roles.LEADER or getattr(msg, 'type', '') != 'file':
         return content

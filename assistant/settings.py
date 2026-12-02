@@ -42,7 +42,16 @@ DEFAULTS = {
     'CUSTOMER_FORWARD_MAX_MEDIA': 9,
     # 转发记录的时间同时标上海和悉尼（[12-02 11:00 SHA | 14:00 SYD]），关掉就只标电脑本地时间
     'CUSTOMER_FORWARD_DUAL_TIME': True,
-    # 同一个客户多少分钟内只应答一次（避免每句话都回"请稍等"）
+    # 应答方式：'ai' = 用 AI 按客户说的内容回一句（提示词在 prompts/客服应答.md）；
+    #           'fixed' = 从 CUSTOMER_ACK_MESSAGES 里随机挑。AI 出错/超时会自动退回 fixed
+    'CUSTOMER_ACK_MODE': 'ai',
+    # AI 应答用的模型，留空 = 用 Chat 模型（MODEL）
+    'CUSTOMER_ACK_MODEL': '',
+    # AI 应答最多等模型几秒（超时就用固定应答语，保证 25 秒内回）
+    'CUSTOMER_ACK_AI_TIMEOUT_SECONDS': 6,
+    # AI 模式：两次应答至少隔多少秒（客户每发一批消息都回一句，但不刷屏）
+    'CUSTOMER_AI_ACK_MIN_GAP_SECONDS': 45,
+    # fixed 模式：同一个客户多少分钟内只应答一次（避免每句话都回"请稍等"）
     'CUSTOMER_ACK_COOLDOWN_MINUTES': 30,
     # 真人刚在这个会话里回过消息，多少分钟内机器人不插嘴
     'CUSTOMER_HUMAN_ACTIVE_MINUTES': 30,

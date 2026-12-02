@@ -42,7 +42,7 @@
   - 走 `/duty_colleague` 接口，**选完立即生效**，机器人运行中也能切换。
 - `tools/update.py` + `一键更新.bat`：从 GitHub 拉本分支，**不覆盖** config.py、workspace/、data/、记忆等；prompts/ 和 emojis/ 只补新增文件；覆盖前把旧文件备份到 `backups/`。
 - `bot.py` 的 `get_dynamic_config`：同一个键写了多次时取**最后一次**（以前取第一次）；容忍行尾 `# 注释`。
-- 测试：`python -m pytest tests/test_assistant.py -q`，共 36 个，用假微信和假模型，不需要登录微信。根目录 `test_wxbot.py` 是独立脚本，用 `python test_wxbot.py` 跑。
+- 测试：`python -m pytest tests/test_assistant.py -q`，共 39 个，用假微信和假模型，不需要登录微信。根目录 `test_wxbot.py` 是独立脚本，用 `python test_wxbot.py` 跑。
 - 使用说明：`assistant/README.md`；面向用户的测试步骤：`assistant/测试指南.md`。
 
 ## 关键配置（config.py 底部）
@@ -68,6 +68,16 @@
 - 以前是"等客户打完字（10 秒）+ 随机 3～10 秒 + 打字时间"，约 15～24 秒；新客户还要加最多 15 秒的扫描间隔，会超过 25 秒。
 - 现在：客户第一条消息一到（`integration.annotate_incoming`）就由 `CustomerDesk.schedule_ack` 排一个定时器，从第一条消息算起随机 `CUSTOMER_ACK_DELAY_MIN/MAX_SECONDS`（10/25）秒后应答，不等合并；到点时再判断真人是否已接手、是否在冷却期。转给同事仍然等客户打完字。
 - 新客户靠扫描发现：`DISCOVERY_SCAN_INTERVAL` 改为 5 秒，并把扫描间隔和加监听花的时间从等待里扣掉。
+
+## AI 应答（2026-12-02 用户要求，v2026.12.2.4）
+- 用户反馈：客户说 Hello、发图片，机器人都没回（30 分钟冷却期内只回一次），客户不知道我们看到没有。
+- 现在 `CUSTOMER_ACK_MODE = 'ai'`（默认）：客户每批消息都由 AI 按内容回一句（两次至少隔 `CUSTOMER_AI_ACK_MIN_GAP_SECONDS` 45 秒），不答具体业务；提示词 `prompts/客服应答.md`（配置页 Prompt 编辑能改，一键更新不会覆盖）。AI 出错/超时（`CUSTOMER_ACK_AI_TIMEOUT_SECONDS` 6 秒）/太长/输出「不回复」→ 退回固定应答语或不回。30 分钟冷却只对 fixed 模式生效。
+- AI 模式下应答到点时刻上限是 25−6=19 秒，留给模型时间，仍保证 25 秒内回。
+- 上下文只在内存里（`CustomerDesk._dialog`，2 小时、最近 12 句）。
+- ⚠️ 2026-12-02 用户配置的 `space-bunny-free`（opencode.ai/zen）返回 "Model is unavailable"，那个接口的其它 free 模型也都 429/403。AI 应答和图片识别都用不了，需要用户换一个能用的模型（如 DeepSeek 官方 `deepseek-chat`）。
+
+## 运行环境（重要）
+- **机器人实际跑在另一台电脑上**：日志路径是 `C:\欧兹德工作\AI工作区\GitHub\wechatbot-work`（Python 3.13），开发这台电脑上没有这个目录。这台电脑上的 `D:\AI工作区\github\wechatbot-work` 是开发目录，改完要 push，用户再在机器人那台电脑上更新。所以本机 `workspace/` 里看不到客服状态文件，日志要用户截图。
 
 ## WorkBuddy 混合架构（2026-12-01 本地会话）
 - 用户决定：机器人负责收发与分派、轻任务（订单填表、日程）自己做；重型任务（PPT、做图、复杂文件、网页操作）交给 WorkBuddy。
