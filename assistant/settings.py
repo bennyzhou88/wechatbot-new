@@ -40,6 +40,8 @@ DEFAULTS = {
     'CUSTOMER_FORWARD_HISTORY_DAYS': 5,
     # 一次最多把多少张图片/文件原件转给同事（再多的只写文字说明）
     'CUSTOMER_FORWARD_MAX_MEDIA': 9,
+    # 转发记录的时间同时标上海和悉尼（[12-02 11:00 SHA | 14:00 SYD]），关掉就只标电脑本地时间
+    'CUSTOMER_FORWARD_DUAL_TIME': True,
     # 同一个客户多少分钟内只应答一次（避免每句话都回"请稍等"）
     'CUSTOMER_ACK_COOLDOWN_MINUTES': 30,
     # 真人刚在这个会话里回过消息，多少分钟内机器人不插嘴

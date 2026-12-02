@@ -23,6 +23,7 @@ import threading
 import time
 
 from . import humanize, settings
+from .timezones import dual_stamp
 
 log = logging.getLogger('assistant.customer')
 
@@ -303,7 +304,12 @@ class CustomerDesk:
             if not content:
                 continue
             ts = it.get('time') or 0
-            stamp = time.strftime('%m-%d %H:%M', time.localtime(ts)) if ts else ''
+            if not ts:
+                stamp = ''
+            elif settings.get('CUSTOMER_FORWARD_DUAL_TIME'):
+                stamp = dual_stamp(ts)       # 我在上海、领导在悉尼：两个时间都标
+            else:
+                stamp = time.strftime('%m-%d %H:%M', time.localtime(ts))
             speaker = '我' if it.get('self') else who
             lines.append(f"[{stamp}] {speaker}：{content}")
         return lines, media

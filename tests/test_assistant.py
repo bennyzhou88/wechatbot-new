@@ -207,8 +207,9 @@ def test_forward_includes_5_days_and_real_media(tmp_path):
     m.items.append({'time': clock.t - 5, 'self': True, 'kind': 'text', 'text': '有货', 'local_id': 9})
     m.items.append({'time': clock.t - 1, 'self': False, 'kind': 'text', 'text': '要两件', 'local_id': 10})
     desk.handle('思悦', ['要两件'])
+    from assistant.timezones import dual_stamp
     assert m.sent == [('文件传输助手', 'text', '【#1 客户：思悦】\n[' +
-                       time.strftime('%m-%d %H:%M', time.localtime(clock.t - 1)) + '] 思悦：要两件')]
+                       dual_stamp(clock.t - 1) + '] 思悦：要两件')]
 
 
 def test_customer_new_friend_greeting_only_once(tmp_path):
@@ -785,6 +786,25 @@ def test_customer_image_not_dropped_as_empty(tmp_path, monkeypatch):
     assert integration.annotate_incoming(img, '客户A', '在吗') == '在吗'     # 有文字就不动
     assert integration.annotate_incoming(img, '老朋友', '') == ''           # 非客户：原样
     integration._S = None
+
+
+def test_dual_time_shanghai_sydney():
+    import datetime as dt
+    from assistant.timezones import dual_stamp
+
+    def ts(y, mo, d, h, mi):       # 上海时间 → 时间戳
+        return dt.datetime(y, mo, d, h, mi, tzinfo=dt.timezone(dt.timedelta(hours=8))).timestamp()
+    # 12 月：悉尼夏令时 UTC+11，比上海快 3 小时
+    assert dual_stamp(ts(2026, 12, 2, 11, 0)) == '12-02 11:00 SHA | 14:00 SYD'
+    # 上海晚上 22:30，悉尼已经是第二天 → 悉尼也写日期
+    assert dual_stamp(ts(2026, 12, 2, 22, 30)) == '12-02 22:30 SHA | 12-03 01:30 SYD'
+    # 7 月：悉尼标准时间 UTC+10，快 2 小时
+    assert dual_stamp(ts(2026, 7, 1, 9, 5)) == '07-01 09:05 SHA | 11:05 SYD'
+    # 切换时刻：2026 年夏令时 4/5 03:00 结束、10/4 02:00 开始（悉尼当地时间）
+    assert dual_stamp(ts(2026, 4, 5, 0, 0) - 60) == '04-04 23:59 SHA | 04-05 02:59 SYD'
+    assert dual_stamp(ts(2026, 4, 5, 0, 0)) == '04-05 00:00 SHA | 02:00 SYD'
+    assert dual_stamp(ts(2026, 10, 4, 0, 0) - 60) == '10-03 23:59 SHA | 10-04 01:59 SYD'
+    assert dual_stamp(ts(2026, 10, 4, 0, 0)) == '10-04 00:00 SHA | 03:00 SYD'
 
 
 def test_private_self_ids_no_fallback_to_2(monkeypatch):
