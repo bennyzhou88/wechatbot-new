@@ -6,7 +6,7 @@
 - 用户不是程序员，用中文交流。需要**一步一步、能直接照做**的指导（点哪里、粘贴什么），不要只给概念。
 - **2026-12-01 起转到本地开发**：程序目录就是本仓库 `D:\AI工作区\github\wechatbot-work`（git 仓库，`bennyzhou88/wechatbot-work`，`main` 分支）。用户直接在这里双击 `Run.exe` 运行机器人。旧的 `D:\AI工作区\WechatBot\...` 目录在这台电脑上不存在。
 - 旧仓库 `bennyzhou88/wechatbot-new` 的 `claude/intelligent-darwin-x6npz4` 分支已不再使用。
-- `一键更新.bat` 现在拉 `wechatbot-work` 的 `main`。在本目录里改代码后用户重启机器人即可生效，**不需要也不要让用户运行一键更新**（会用 GitHub 上的版本覆盖本地未推送的改动）。
+- **没有一键更新了**（2026-12-02 用户要求删除 `一键更新.bat` 和 `tools/update.py`）。改完代码直接提交、推送到 GitHub；代码靠 Syncthing 同步到运行机器人的电脑，用户重启机器人即生效（见「运行环境」）。
 - ⚠️ `config.py` 被 git 跟踪，用户会在里面填 API Key 和微信名单。**绝不要 `git add config.py` / `git commit -a`**，提交时只添加具体改动的文件。
 - 根目录 `__init__.py` 被导入时会启动 `Run.exe`；已加判断，pytest 下不启动（否则测试会卡住，还会真的拉起配置页和 bot.py）。
 
@@ -40,7 +40,6 @@
 - 配置页 `templates/config_editor.html` + `config_editor.py`：新增左侧菜单「**值班同事**」。
   - 下拉单选，名单可增删并保存到 `DUTY_COLLEAGUE_OPTIONS`。
   - 走 `/duty_colleague` 接口，**选完立即生效**，机器人运行中也能切换。
-- `tools/update.py` + `一键更新.bat`：从 GitHub 拉本分支，**不覆盖** config.py、workspace/、data/、记忆等；prompts/ 和 emojis/ 只补新增文件；覆盖前把旧文件备份到 `backups/`。
 - `bot.py` 的 `get_dynamic_config`：同一个键写了多次时取**最后一次**（以前取第一次）；容忍行尾 `# 注释`。
 - 测试：`python -m pytest tests/test_assistant.py -q`，共 39 个，用假微信和假模型，不需要登录微信。根目录 `test_wxbot.py` 是独立脚本，用 `python test_wxbot.py` 跑。
 - 使用说明：`assistant/README.md`；面向用户的测试步骤：`assistant/测试指南.md`。
@@ -71,13 +70,17 @@
 
 ## AI 应答（2026-12-02 用户要求，v2026.12.2.4）
 - 用户反馈：客户说 Hello、发图片，机器人都没回（30 分钟冷却期内只回一次），客户不知道我们看到没有。
-- 现在 `CUSTOMER_ACK_MODE = 'ai'`（默认）：客户每批消息都由 AI 按内容回一句（两次至少隔 `CUSTOMER_AI_ACK_MIN_GAP_SECONDS` 45 秒），不答具体业务；提示词 `prompts/客服应答.md`（配置页 Prompt 编辑能改，一键更新不会覆盖）。AI 出错/超时（`CUSTOMER_ACK_AI_TIMEOUT_SECONDS` 6 秒）/太长/输出「不回复」→ 退回固定应答语或不回。30 分钟冷却只对 fixed 模式生效。
+- 现在 `CUSTOMER_ACK_MODE = 'ai'`（默认）：客户每批消息都由 AI 按内容回一句（两次至少隔 `CUSTOMER_AI_ACK_MIN_GAP_SECONDS` 45 秒），不答具体业务；提示词 `prompts/客服应答.md`（配置页 Prompt 编辑能改）。AI 出错/超时（`CUSTOMER_ACK_AI_TIMEOUT_SECONDS` 6 秒）/太长/输出「不回复」→ 退回固定应答语或不回。30 分钟冷却只对 fixed 模式生效。
 - AI 模式下应答到点时刻上限是 25−6=19 秒，留给模型时间，仍保证 25 秒内回。
 - 上下文只在内存里（`CustomerDesk._dialog`，2 小时、最近 12 句）。
 - ⚠️ 2026-12-02 用户配置的 `space-bunny-free`（opencode.ai/zen）返回 "Model is unavailable"，那个接口的其它 free 模型也都 429/403。AI 应答和图片识别都用不了，需要用户换一个能用的模型（如 DeepSeek 官方 `deepseek-chat`）。
 
 ## 运行环境（重要）
-- **机器人实际跑在另一台电脑上**：日志路径是 `C:\欧兹德工作\AI工作区\GitHub\wechatbot-work`（Python 3.13），开发这台电脑上没有这个目录。这台电脑上的 `D:\AI工作区\github\wechatbot-work` 是开发目录，改完要 push，用户再在机器人那台电脑上更新。所以本机 `workspace/` 里看不到客服状态文件，日志要用户截图。
+- **机器人实际跑在另一台电脑上**：路径是 `C:\欧兹德工作\AI工作区\GitHub\wechatbot-work`（Python 3.13）。这台电脑上的 `D:\AI工作区\github\wechatbot-work` 是开发目录。
+- 2026-12-02 起两边用 **Syncthing 同步整个文件夹**（有 `.stfolder`）：本机改的代码会自动到机器人电脑；机器人电脑的 `config.py`、`workspace/customer_state.json` 也会同步过来，可以直接读。
+  - 两边同时改同一个文件会生成 `*.sync-conflict-*` 副本（不要提交）。
+  - 同步范围包括 `.git`，有损坏风险，建议用 `.stignore` 排除 `.git`、缓存和锁文件（已向用户提议，待确认）。
+  - 机器人日志目前只打在黑色窗口里、不写文件，看日志还得用户截图（已提议写到 `workspace/logs/`，待确认）。
 
 ## WorkBuddy 混合架构（2026-12-01 本地会话）
 - 用户决定：机器人负责收发与分派、轻任务（订单填表、日程）自己做；重型任务（PPT、做图、复杂文件、网页操作）交给 WorkBuddy。
@@ -89,7 +92,7 @@
 
 ## 实机状态
 - ✅ 用户已在真实微信上测试通过客服前台：应答、转发给同事、「#编号」转回客户。
-- ⏳ 「值班同事」配置页和一键更新：在 Linux 上用浏览器和模拟的目录测过，**还没在用户的 Windows 上跑过**。
+- ✅ 「值班同事」配置页：用户在 Windows 上用过（值班同事设为美杜莎Heidi）。
 - ⏳ 领导任务智能体（Excel/日程）：只有单元测试，**没有实机测过**。需要一个支持 tool calling 的付费模型，比如 DeepSeek 官方 `deepseek-chat`。默认的免费端点不适合处理客户和订单数据。
 - ⏳ 新好友自动打招呼：需要用户在手机微信里关闭"加我为朋友时需要验证"，底层库不能自动通过好友申请。还没测。
 
@@ -102,7 +105,7 @@
 - 日志打印在黑色窗口里，助理相关的行以 `[助理]` 开头。
 
 ## 下一步（按优先级）
-1. 让用户在 Windows 上跑一次一键更新，验证"值班同事"页面。
+1. 群消息接入客服（2026-12-02 已分析原因：发现新会话时跳过 `@chatroom`；bot.py 只处理 @机器人/关键词的群消息；客服流程按私聊设计）。等用户决定：管哪些群、群里应不应答、转回时是否 @提问人。
 2. 陪跑订单整理：拿领导的真实消息和模板调 `skills/excel_template/SKILL.md`。先配好 `AGENT_MODEL` 和 `LEADER_LIST`。
 3. 日程：拿真实场景测 .ics 导入 WPS 日历的效果。
 4. 可能的增强：
