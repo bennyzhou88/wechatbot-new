@@ -1690,6 +1690,13 @@ def create_wechat(target=""):
     from wechatauto.db import WeChatDB, extract_image_key_seed
 
     accounts = WA.running_accounts()
+    if not accounts and not str(target or "").strip():
+        # 新方法一个号都没认出来（窗口标题不一样等），又没要求指定号：按原来的方式启动，不因为新代码起不来
+        log.warning("没能按账号识别微信窗口，按原来的方式自动连接（电脑上只开一个微信时没问题）")
+        wx = WeChat()
+        wx.account = WA.Account(pid=0, hwnd=0, account=getattr(wx._db, "account", ""), db_root="",
+                                wxid=wx._wxid, nickname=wx.nickname)
+        return wx
     acc, err = WA.choose(accounts, target)
     if acc is None:
         raise RuntimeError(err)
