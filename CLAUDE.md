@@ -80,6 +80,8 @@
 - `assistant/group.py` 的 `GroupDesk`：客户说话后等 30～35 秒；期间员工（名单 + 值班同事 + 领导 + 账号自己真人发言）说过话就不回；员工 `GROUP_STAFF_ACTIVE_MINUTES`（10）分钟内聊过也不插嘴；否则 AI（同 `prompts/客服应答.md`）或固定应答语，`SendMsg(at=客户)` 真 @，失败退回文字「@名字」。机器人自己发的回流靠 180 秒内文字匹配排除。
 - 接入：`SessionWatcher(on_scan=...)` 每次扫描调用 `integration.listen_customer_groups`，匹配前缀的群自动 `add_listen`；bot.py `message_listener` 在空消息检查之前调用 `on_group_message`（图片也不丢），处理了就 return；`bypass_legacy_features` 对客户群返回 True。
 - 员工名字匹配的是 `WxMessage.sender`（群成员的备注/昵称，不是群昵称）。企业微信成员在个人微信库里存的是不带「@公司名」的名字（开发机实测：客服一号、排单、主客服）。
+- ⚠️ 机器人看到的名字是**备注优先**（nickname_map）：开发机上「悉尼:喵喵生活管家」机器人看到的是「Heidi 2」。
+- v2026.12.2.15：配置页从微信选人：`/wechat_people?q=`（search_contact）和 `?groups=1`（前缀匹配群的成员，`wechat_accounts.prefix_group_members`），按 WECHAT_ACCOUNT 打开那个号的库，缓存 10 分钟；`GROUP_STAFF_ACTIVE_MINUTES` 配置页可改。
 - v2026.12.2.13：勾选项 `GROUP_WECOM_AS_STAFF`（默认关）：发送人 `sender_wxid` 以 `@openim` 结尾（企业微信账号）就算员工；`GroupDesk.on_message(..., sender_id=)`。
 
 ## 企业微信接入（2026-12-02 开始，v2026.12.2.8）

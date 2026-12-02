@@ -2234,6 +2234,37 @@ a:hover { color: var(--vl-accent) !important; }
                 });
             })();
 
+            // ---------------- 输入框边打字边从微信联系人里提示（读这套程序管的那个号） ----------------
+            function attachWechatSuggest(input, datalist, onError) {
+                if (!input || !datalist) return;
+                let timer = null, lastQ = '';
+                input.addEventListener('input', () => {
+                    clearTimeout(timer);
+                    const q = input.value.trim();
+                    if (!q || q === lastQ) return;
+                    timer = setTimeout(async () => {
+                        lastQ = q;
+                        try {
+                            const res = await fetch('/wechat_people?q=' + encodeURIComponent(q));
+                            const data = await res.json().catch(() => ({}));
+                            if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+                            datalist.innerHTML = '';
+                            (data.contacts || []).forEach(c => {
+                                const opt = document.createElement('option');
+                                opt.value = c.name;
+                                const extra = [];
+                                if (c.nick && c.nick !== c.name) extra.push('昵称：' + c.nick);
+                                if (c.wecom) extra.push('企业微信');
+                                opt.label = extra.join(' · ');
+                                datalist.appendChild(opt);
+                            });
+                        } catch (err) {
+                            if (onError) onError('从微信读联系人失败：' + err.message, true);
+                        }
+                    }, 350);
+                });
+            }
+
             // ---------------- 群消息回复：前缀（可勾选）、员工名单、等待秒数，改完立即生效 ----------------
             (function initGroupReply() {
                 const init = document.getElementById('groupReplyInitial');
@@ -2250,6 +2281,8 @@ a:hover { color: var(--vl-accent) !important; }
                 const staffList = document.getElementById('groupStaffList');
                 const waitInput = document.getElementById('groupWait');
                 const wecomStaff = document.getElementById('groupWecomStaff');
+                const quietInput = document.getElementById('groupQuiet');
+                const picker = document.getElementById('groupStaffPicker');
                 const status = document.getElementById('groupReplyStatus');
 
                 function showStatus(text, isError) {
@@ -2314,6 +2347,7 @@ a:hover { color: var(--vl-accent) !important; }
                     });
                     waitInput.value = st.wait;
                     wecomStaff.checked = !!st.wecom_staff;
+                    quietInput.value = st.quiet;
                 }
 
                 async function persist(successText) {
@@ -2360,6 +2394,78 @@ a:hover { color: var(--vl-accent) !important; }
                     st.wait = isNaN(v) ? 30 : Math.max(5, Math.min(600, v));
                     persist(`已保存：客户说话后 ${st.wait} 秒内没有员工回复，机器人才回`);
                 });
+                quietInput.addEventListener('change', () => {
+                    const v = parseInt(quietInput.value, 10);
+                    st.quiet = isNaN(v) ? 10 : Math.max(0, Math.min(240, v));
+                    persist(st.quiet ? `已保存：员工说过话后 ${st.quiet} 分钟内，机器人不插嘴`
+                                     : '已保存：不限制，员工说过话后客户再说，机器人照样按等待时间回');
+                });
+                attachWechatSuggest(document.getElementById('groupStaffNew'),
+                                    document.getElementById('groupStaffSuggest'), showStatus);
+
+                // 从群里勾选员工
+                document.getElementById('groupStaffPickBtn').addEventListener('click', async () => {
+                    if (picker.style.display !== 'none') { picker.style.display = 'none'; return; }
+                    picker.style.display = '';
+                    picker.textContent = '正在从微信里读群成员（第一次要几秒）……';
+                    try {
+                        const res = await fetch('/wechat_people?groups=1');
+                        const data = await res.json().catch(() => ({}));
+                        if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+                        renderPicker(data.groups || [], data.prefixes || []);
+                    } catch (err) {
+                        picker.textContent = '读取失败：' + err.message;
+                    }
+                });
+
+                function renderPicker(groups, prefixes) {
+                    picker.innerHTML = '';
+                    if (!prefixes.length) { picker.textContent = '还没有勾选群名前缀，先在上面勾一个。'; return; }
+                    if (!groups.length) { picker.textContent = `没找到群名以「${prefixes.join('、')}」开头的群。`; return; }
+                    const chosen = new Set();
+                    groups.forEach(g => {
+                        const box = document.createElement('div');
+                        box.className = 'group-chip-list';
+                        const title = document.createElement('div');
+                        title.style.cssText = 'font-weight:bold;margin:6px 0';
+                        title.textContent = `${g.group}（${g.members.length} 人）`;
+                        box.appendChild(title);
+                        g.members.forEach(p => {
+                            const row = document.createElement('label');
+                            row.className = 'group-chip';
+                            row.style.cursor = 'pointer';
+                            const cb = document.createElement('input');
+                            cb.type = 'checkbox';
+                            const inList = st.staff.includes(p.name);
+                            cb.checked = inList;
+                            cb.disabled = inList;
+                            cb.addEventListener('change', () => { cb.checked ? chosen.add(p.name) : chosen.delete(p.name); });
+                            const span = document.createElement('span');
+                            const extra = [];
+                            if (p.wecom) extra.push('企业微信');
+                            if (p.nick && p.nick !== p.name) extra.push('昵称：' + p.nick);
+                            if (inList) extra.push('已在名单');
+                            span.textContent = p.name + (extra.length ? `（${extra.join('，')}）` : '');
+                            row.appendChild(cb);
+                            row.appendChild(span);
+                            box.appendChild(row);
+                        });
+                        picker.appendChild(box);
+                    });
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.textContent = '把勾选的人加入忽略员工';
+                    btn.style.marginTop = '8px';
+                    btn.addEventListener('click', () => {
+                        const add = [...chosen].filter(n => !st.staff.includes(n));
+                        if (!add.length) { showStatus('还没有勾选新的人', true); return; }
+                        st.staff = st.staff.concat(add);
+                        picker.style.display = 'none';
+                        persist(`已加入忽略员工：${add.join('、')}`);
+                    });
+                    picker.appendChild(btn);
+                }
+
                 wecomStaff.addEventListener('change', () => {
                     st.wecom_staff = wecomStaff.checked;
                     persist(wecomStaff.checked ? '已勾选：群里的企业微信成员都算员工'
@@ -2539,6 +2645,7 @@ a:hover { color: var(--vl-accent) !important; }
                 newName.addEventListener('keydown', (e) => {
                     if (e.key === 'Enter') { e.preventDefault(); addName(); }
                 });
+                attachWechatSuggest(newName, document.getElementById('dutySuggest'), showStatus);
 
                 removeBtn.addEventListener('click', () => {
                     const name = select.value;
@@ -4390,7 +4497,8 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
                     <div class="form-group">
                         <label for="dutyNewName">添加同事到名单:</label>
                         <div class="duty-row">
-                            <input type="text" id="dutyNewName" placeholder="同事在你微信里显示的名字（有备注填备注）" maxlength="60">
+                            <input type="text" id="dutyNewName" list="dutySuggest" placeholder="输入几个字，会从微信联系人里提示（有备注显示备注）" maxlength="60" autocomplete="off">
+                            <datalist id="dutySuggest"></datalist>
                             <button type="button" id="dutyAddBtn">添加并设为值班</button>
                         </div>
                         <small>
@@ -4428,9 +4536,9 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
                     <h2>群消息回复</h2>
                     <small>
                         群名以<b>勾选的前缀</b>开头的群，客户在群里说话后，如果<b>员工在等待时间内没有回复</b>，机器人就 @客户 回一句"收到、稍等"之类的话（AI 按内容回，不答具体业务）。<br>
-                        员工回了，机器人就不回；员工刚在群里聊过（10 分钟内），机器人也不插嘴。<b>改完立即生效</b>，不用点「保存配置」，也不用重启。需要先打开「工作助理」的总开关。
+                        员工回了，机器人就不回；员工刚在群里聊过（默认 10 分钟内，可在最下面改），机器人也不插嘴。<b>改完立即生效</b>，不用点「保存配置」，也不用重启。需要先打开「工作助理」的总开关。
                     </small>
-                    <input type="hidden" id="groupReplyInitial" value='{{ {"prefix_options": (config.GROUP_PREFIX_OPTIONS or []), "prefixes": (config.GROUP_REPLY_PREFIXES or []), "staff": (config.GROUP_STAFF_LIST or []), "wait": (config.GROUP_REPLY_WAIT_SECONDS or 30), "wecom_staff": (config.GROUP_WECOM_AS_STAFF is sameas true)} | tojson }}'>
+                    <input type="hidden" id="groupReplyInitial" value='{{ {"prefix_options": (config.GROUP_PREFIX_OPTIONS or []), "prefixes": (config.GROUP_REPLY_PREFIXES or []), "staff": (config.GROUP_STAFF_LIST or []), "wait": (config.GROUP_REPLY_WAIT_SECONDS or 30), "wecom_staff": (config.GROUP_WECOM_AS_STAFF is sameas true), "quiet": (config.GROUP_STAFF_ACTIVE_MINUTES if config.GROUP_STAFF_ACTIVE_MINUTES is number else 10)} | tojson }}'>
 
                     <h3>群名前缀</h3>
                     <div class="form-group">
@@ -4453,13 +4561,19 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
                     <div class="form-group">
                         <div id="groupStaffList" class="group-chip-list"></div>
                         <div class="duty-row">
-                            <input type="text" id="groupStaffNew" placeholder="员工在你微信里显示的名字（有备注填备注）" maxlength="60">
+                            <input type="text" id="groupStaffNew" list="groupStaffSuggest" placeholder="输入几个字，会从微信联系人里提示（有备注显示备注）" maxlength="60" autocomplete="off">
+                            <datalist id="groupStaffSuggest"></datalist>
                             <button type="button" id="groupStaffAdd">添加员工</button>
                         </div>
+                        <div class="duty-row" style="margin-top:8px">
+                            <button type="button" id="groupStaffPickBtn">从群里勾选员工</button>
+                            <span class="duty-status">列出群名以勾选前缀开头的群和群成员，勾上要忽略的人</span>
+                        </div>
+                        <div id="groupStaffPicker" style="display:none;margin-top:8px"></div>
                         <small>
                             这些人在群里说的话不算客户消息，机器人不回；他们回复了客户，机器人也就不回了。<br>
                             值班同事、领导、还有你自己（这个微信号）在群里说话，都自动算员工。<br>
-                            名字要和机器人日志里「用户 "xxx"」显示的一致。
+                            名字要和机器人看到的一致：<b>你给他设了备注就是备注名</b>，不是他自己的昵称。用「从群里勾选员工」或输入时的提示来选，就不会错。
                         </small>
                     </div>
 
@@ -4468,6 +4582,11 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
                         <div class="duty-row">
                             <input type="number" id="groupWait" min="5" max="600" step="1" style="max-width:120px">
                             <span>秒内没有员工回复，机器人才回（一般 30 秒）</span>
+                        </div>
+                        <div class="duty-row" style="margin-top:8px">
+                            <span>员工在群里说过话之后</span>
+                            <input type="number" id="groupQuiet" min="0" max="240" step="1" style="max-width:120px">
+                            <span>分钟内，机器人不插嘴（填 0 = 不限制，一般 10 分钟）</span>
                         </div>
                     </div>
                     <div id="groupReplyStatus" class="duty-status" aria-live="polite"></div>

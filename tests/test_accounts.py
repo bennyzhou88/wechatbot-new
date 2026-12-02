@@ -127,3 +127,39 @@ def test_set_config_value():
     assert PC.set_config_value(t, 'PORT', '5001') == "A = 1\nPORT = 5001\n"
     assert PC.set_config_value(t, 'WECHAT_ACCOUNT', "''").endswith("WECHAT_ACCOUNT = ''\n")
     assert PC.read_port("PORT = '5003'") == 5003
+
+
+class FakePeopleDB:
+    def get_groups(self):
+        return [
+            {'username': '1@chatroom', 'name': '喵888钻石客户群', 'members': [
+                {'username': 'me', 'nick_name': 'benny', 'remark': ''},
+                {'username': 'wxid_h', 'nick_name': '悉尼:喵喵生活管家', 'remark': 'Heidi 2'},
+                {'username': '259@openim', 'nick_name': '客服一号', 'remark': ''},
+                {'username': 'wxid_c', 'nick_name': 'A0喵喵代发', 'remark': ''}]},
+            {'username': '2@chatroom', 'name': '布里斯班采购群', 'members': [
+                {'username': 'wxid_x', 'nick_name': '路人', 'remark': ''}]},
+        ]
+
+    def search_contact(self, kw):
+        return [{'username': 'wxid_h', 'nick_name': '悉尼:喵喵生活管家', 'remark': 'Heidi 2'},
+                {'username': '3@chatroom', 'nick_name': 'Heidi群', 'remark': ''},
+                {'username': '259@openim', 'nick_name': '客服一号', 'remark': ''}]
+
+
+def test_prefix_group_members_uses_remark_and_skips_self():
+    out = WA.prefix_group_members(FakePeopleDB(), ['喵'], self_wxid='me')
+    assert [g['group'] for g in out] == ['喵888钻石客户群']
+    names = [p['name'] for p in out[0]['members']]
+    assert names[0] == '客服一号'                      # 企业微信的排前面
+    assert 'Heidi 2' in names and '悉尼:喵喵生活管家' not in names   # 有备注用备注（机器人看到的名字）
+    assert 'benny' not in names                      # 不含自己
+    assert out[0]['members'][0]['wecom'] is True
+    assert WA.prefix_group_members(FakePeopleDB(), [], 'me') == []
+
+
+def test_search_people_skips_groups():
+    out = WA.search_people(FakePeopleDB(), 'Heidi')
+    assert [c['name'] for c in out] == ['Heidi 2', '客服一号']
+    assert out[0]['nick'] == '悉尼:喵喵生活管家' and out[1]['wecom'] is True
+    assert WA.search_people(FakePeopleDB(), '  ') == []

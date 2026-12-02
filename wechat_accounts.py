@@ -221,6 +221,81 @@ def find_window_for_account(account_dir):
     return 0
 
 
+# ------------------------------------------------------------------ 从微信里挑人（配置页用）
+def display_name(member):
+    """机器人看到的名字：有备注用备注，没有用昵称（和 WxMessage.sender、聊天列表一致）。"""
+    return str(member.get('remark') or member.get('nick_name') or '').strip()
+
+
+def is_wecom_id(username):
+    return str(username or '').lower().endswith('@openim')
+
+
+def open_people_db(target):
+    """配置页用：打开这套程序管的那个号的数据库（只读）。返回 (db, 错误说明)。"""
+    accounts = running_accounts()
+    acc, err = choose(accounts, target)
+    if acc is None:
+        if not accounts and not str(target or '').strip():
+            try:        # 认不出窗口时和机器人一样退回自动连接
+                from wechatauto.db import WeChatDB
+                return WeChatDB(), ''
+            except Exception as e:
+                return None, '读取微信数据失败：%s' % e
+        return None, err
+    db = acc.extra.get('db')
+    if db is None:
+        return None, '读取微信数据失败：%s' % acc.extra.get('name_error', '未知原因')
+    return db, ''
+
+
+def search_people(db, keyword, limit=30):
+    """按名字搜联系人（好友、企业微信联系人）。返回 [{name, nick, wecom}]，name 是机器人看到的名字。"""
+    keyword = str(keyword or '').strip()
+    if not keyword:
+        return []
+    out, seen = [], set()
+    for c in db.search_contact(keyword) or []:
+        user = str(c.get('username') or '')
+        name = display_name(c)
+        if not name or user.endswith('@chatroom') or name in seen:
+            continue
+        seen.add(name)
+        out.append({'name': name, 'nick': str(c.get('nick_name') or ''), 'wecom': is_wecom_id(user)})
+        if len(out) >= limit:
+            break
+    return out
+
+
+def prefix_group_members(db, prefixes, self_wxid=''):
+    """群名以这些前缀开头的群，以及群里的成员（不含自己）。
+
+    返回 [{group, members: [{name, nick, wecom}]}]。
+    """
+    prefixes = [p for p in (prefixes or []) if p]
+    if not prefixes:
+        return []
+    out = []
+    for g in db.get_groups() or []:
+        gname = str(g.get('name') or '')
+        if not any(gname.startswith(p) for p in prefixes):
+            continue
+        members = g.get('members')
+        if members is None:
+            members = db.get_group_members(g.get('username')) or []
+        people = []
+        for m in members:
+            user = str(m.get('username') or '')
+            name = display_name(m)
+            if not name or (self_wxid and user == self_wxid):
+                continue
+            people.append({'name': name, 'nick': str(m.get('nick_name') or ''), 'wecom': is_wecom_id(user)})
+        people.sort(key=lambda p: (not p['wecom'], p['name']))
+        out.append({'group': gname, 'members': people})
+    out.sort(key=lambda x: x['group'])
+    return out
+
+
 def list_text(accounts: Optional[List[Account]] = None):
     accounts = running_accounts() if accounts is None else accounts
     if not accounts:

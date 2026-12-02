@@ -472,6 +472,52 @@ def wechat_account_flash():
     return jsonify({'ok': True})
 
 
+_people_cache = {'key': None, 'db': None, 'at': 0.0}
+
+
+def _people_db():
+    """这套程序管的那个号的数据库（缓存 10 分钟，避免每次都重新识别窗口）。"""
+    import wechat_accounts as WA
+    target = str(parse_config().get('WECHAT_ACCOUNT', '') or '')
+    c = _people_cache
+    if c['db'] is not None and c['key'] == target and time.time() - c['at'] < 600:
+        return c['db'], ''
+    db, err = WA.open_people_db(target)
+    if db is not None:
+        c.update(key=target, db=db, at=time.time())
+    return db, err
+
+
+@app.route('/wechat_people', methods=['GET'])
+@login_required
+def wechat_people():
+    """从这套程序管的微信里挑人：?q=名字 搜联系人；?groups=1 列出前缀匹配的群和群成员。只读。"""
+    import wechat_accounts as WA
+    try:
+        db, err = _people_db()
+        if db is None:
+            return jsonify({'error': err}), 400
+        out = {}
+        q = (request.args.get('q') or '').strip()[:40]
+        if q:
+            out['contacts'] = WA.search_people(db, q)
+        if request.args.get('groups'):
+            cfg = parse_config()
+            prefixes = cfg.get('GROUP_REPLY_PREFIXES') or []
+            self_wxid = ''
+            try:
+                self_wxid = (db.get_self_info() or {}).get('username', '')
+            except Exception:
+                pass
+            out['prefixes'] = prefixes
+            out['groups'] = WA.prefix_group_members(db, prefixes, self_wxid)
+        return jsonify(out)
+    except Exception as e:
+        app.logger.error(f"读取微信联系人失败: {e}")
+        _people_cache['db'] = None
+        return jsonify({'error': f'读取微信联系人失败：{e}'}), 500
+
+
 @app.route('/group_reply', methods=['POST'])
 @login_required
 def group_reply():
@@ -486,9 +532,14 @@ def group_reply():
         wait = 30
     wait = max(5, min(wait, 600))
     wecom_staff = data.get('wecom_staff') is True
+    try:
+        quiet = int(float(data.get('quiet', 10)))
+    except (TypeError, ValueError):
+        quiet = 10
+    quiet = max(0, min(quiet, 240))
     values = {'GROUP_PREFIX_OPTIONS': options, 'GROUP_REPLY_PREFIXES': checked,
               'GROUP_STAFF_LIST': staff, 'GROUP_REPLY_WAIT_SECONDS': wait,
-              'GROUP_WECOM_AS_STAFF': wecom_staff}
+              'GROUP_WECOM_AS_STAFF': wecom_staff, 'GROUP_STAFF_ACTIVE_MINUTES': quiet}
     try:
         cfg = parse_config()
         if any(k not in cfg for k in values):
@@ -498,7 +549,7 @@ def group_reply():
         app.logger.error(f"保存群消息回复设置失败: {e}")
         return jsonify({'error': str(e)}), 500
     return jsonify({'prefix_options': options, 'prefixes': checked, 'staff': staff, 'wait': wait,
-                    'wecom_staff': wecom_staff})
+                    'wecom_staff': wecom_staff, 'quiet': quiet})
 
 
 @app.route('/assistant_enable', methods=['POST'])

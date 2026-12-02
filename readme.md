@@ -1,6 +1,6 @@
 # 微信小秘
 
-![版本](https://img.shields.io/badge/版本-v2026.12.2.14-2ea44f)
+![版本](https://img.shields.io/badge/版本-v2026.12.2.15-2ea44f)
 ![平台](https://img.shields.io/badge/平台-Windows%2010%2F11-0078d6)
 ![微信](https://img.shields.io/badge/微信-4.1.12%2B-07c160)
 ![许可证](https://img.shields.io/badge/许可证-GPL--3.0-blue)
@@ -146,6 +146,7 @@ flowchart LR
 
 版本号格式是 **v年.月.日.序号**：当天每更新一次，序号加 1。
 
+- **v2026.12.2.15**：配置页可以直接从微信里选人：「忽略员工」有「从群里勾选员工」（列出前缀匹配的群和群成员），「忽略员工」「值班同事」的输入框边打字边提示联系人（显示机器人看到的名字，有备注就是备注）。「员工聊过后几分钟不插嘴」（`GROUP_STAFF_ACTIVE_MINUTES`）也能在配置页改，0 = 不限制。
 - **v2026.12.2.14**：机器人发出的所有文字都去掉「微笑」表情（`[微笑]`、`/::)`、`🙂`，可在 `BANNED_EMOJIS` 里增减）：领导说会显得嘲讽客户。客服应答提示词里也写明禁用。
 - **v2026.12.2.13**：「群消息回复」新增勾选项「群里的企业微信成员都算员工」（`GROUP_WECOM_AS_STAFF`，默认不勾）：按发送人 ID 是否以 `@openim` 结尾判断，勾上后企业微信客服不用逐个填进忽略名单。
 - **v2026.12.2.12**：企业微信的 OCR 依赖（rapidocr / onnxruntime / numpy）挪到 `requirements-wecom.txt`，个人微信安装不再需要它们。请用 **Python 3.13**（3.15 太新，微信底层库依赖的 zstandard、onnxruntime 还没有 3.15 安装包）。
