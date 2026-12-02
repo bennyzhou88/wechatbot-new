@@ -6,4 +6,4 @@
 同步修改 pyproject.toml 里的 version。
 """
 APP_NAME = '微信小秘'
-VERSION = '2026.12.2.7'
+VERSION = '2026.12.2.8'

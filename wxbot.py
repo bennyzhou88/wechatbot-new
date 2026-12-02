@@ -47,6 +47,8 @@ from wechatauto.moment import MomentDB
 from wechatauto.param import WxResponse
 from wechatauto import wxlog
 
+from drivers.base import ui_operation
+
 log = logging.getLogger("wxbot")
 
 _IMG_EXTS = (".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp")
@@ -1290,17 +1292,21 @@ class WeChat(_BaseWeChat):
             pass
         return who
 
+    # 发送会动鼠标/键盘/剪贴板：拿全局界面锁，和企业微信驱动排队（drivers/base.py）
     def SendMsg(self, msg, who=None, **kwargs):
-        return super().SendMsg(msg, who=self._display_name(who), **kwargs)
+        who = self._display_name(who)
+        with ui_operation("个微发消息"):
+            return super().SendMsg(msg, who=who, **kwargs)
 
     def SendFiles(self, filepath, who=None, **kwargs):
         who = self._display_name(who)
-        if isinstance(filepath, str) and filepath.lower().endswith(_IMG_EXTS):
-            try:
-                return self._gui.send_image(filepath, who)
-            except Exception as e:
-                log.warning("send_image 失败，回退为文件发送: %s", e)
-        return super().SendFiles(filepath, who=who, **kwargs)
+        with ui_operation("个微发文件"):
+            if isinstance(filepath, str) and filepath.lower().endswith(_IMG_EXTS):
+                try:
+                    return self._gui.send_image(filepath, who)
+                except Exception as e:
+                    log.warning("send_image 失败，回退为文件发送: %s", e)
+            return super().SendFiles(filepath, who=who, **kwargs)
 
     # ----------------------------------------------------------- 会话/窗口
 
