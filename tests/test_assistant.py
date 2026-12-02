@@ -47,7 +47,9 @@ class Clock:
 
 
 @pytest.fixture(autouse=True)
-def _cfg(tmp_path):
+def _cfg(tmp_path, monkeypatch):
+    # 不读本机真实的 config.py（里面是用户的值班同事、名单等，会让测试结果因人而异）
+    monkeypatch.setitem(sys.modules, 'config', types.ModuleType('config'))
     settings.configure(overrides={
         'ASSISTANT_ENABLE': True,
         'LEADER_LIST': ['王总'],
