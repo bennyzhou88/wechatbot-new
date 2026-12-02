@@ -15,6 +15,7 @@ from . import roles, settings
 from .customer import CustomerDesk, strip_timestamp
 from .discovery import SessionWatcher
 from .group import GroupDesk, group_matches
+from .humanize import remove_banned_emojis
 
 log = logging.getLogger('assistant')
 
@@ -22,7 +23,10 @@ _S = None   # 运行时状态，setup 后才有
 
 
 class BotMessenger:
-    """把微信的发送/读取包装成统一接口（智能体、客服都用它）。"""
+    """把微信的发送/读取包装成统一接口（智能体、客服都用它）。
+
+    发出去的文字一律先去掉禁用表情（BANNED_EMOJIS，默认是微信的「微笑」，领导说显得嘲讽客户）。
+    """
 
     def __init__(self, wx, sending_guard):
         self.wx = wx
@@ -31,7 +35,7 @@ class BotMessenger:
 
     def send_text(self, who, text, at=None):
         """at：群里要 @ 的人（群成员名）。真 @ 失败时退回在文字前面写「@名字」。"""
-        text = (text or '').strip()
+        text = remove_banned_emojis(text)
         if not text:
             return False
         for cb in self.on_sent:

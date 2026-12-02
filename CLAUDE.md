@@ -112,6 +112,9 @@
 - 必须用 **Python 3.13**（3.14 也行）。3.15 装不上：wechatauto-replica 依赖的 zstandard 没有 cp315 安装包，onnxruntime 也没有。
 - 企业微信的 OCR 依赖单独放在 `requirements-wecom.txt`（pyproject 里是 `[wecom]` 可选依赖）；`tests/test_wecom.py` 没装 numpy 时自动跳过。
 
+## 禁用表情（2026-12-02 领导要求，v2026.12.2.14）
+- 「微笑」表情会显得嘲讽客户，**机器人发的任何文字都不能带**。`humanize.remove_banned_emojis` 按 `BANNED_EMOJIS`（默认 `[微笑]`、`/::)`、`🙂`）删掉；`BotMessenger.send_text`、`WecomMessenger.send_text`、bot.py 原版发送处都过滤，删完为空就不发。`prompts/客服应答.md` 也写明禁用。
+
 ## 运行环境（重要）
 - **机器人实际跑在另一台电脑上**：路径是 `C:\欧兹德工作\AI工作区\GitHub\wechatbot-work`（Python 3.13）。这台电脑上的 `D:\AI工作区\github\wechatbot-work` 是开发目录。
 - 2026-12-02 起两边用 **Syncthing 同步整个文件夹**（有 `.stfolder`）：本机改的代码会自动到机器人电脑；机器人电脑的 `config.py`、`workspace/customer_state.json` 也会同步过来，可以直接读。

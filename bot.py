@@ -2874,6 +2874,12 @@ def send_reply(user_id, sender_name, username, original_merged_message, reply, i
                     logger.error(f"撤回机器人消息失败: {str(e)}")
                 time.sleep(random.uniform(2.0, 3.0))  # 撤回后延迟
             else:
+                # 去掉禁用表情（领导要求「微笑」不能出现，见 BANNED_EMOJIS）
+                try:
+                    from assistant.humanize import remove_banned_emojis
+                    content = remove_banned_emojis(content)
+                except Exception as e:
+                    logger.warning(f"过滤禁用表情失败: {e}")
                 # 验证发送内容（只处理一次）
                 content_clean = content.strip() if content else ''
                 if not content_clean:

@@ -14,6 +14,7 @@ import time
 
 from . import settings
 from .group import GroupDesk, staff_names
+from .humanize import remove_banned_emojis
 from .timezones import dual_stamp
 
 log = logging.getLogger('assistant.wecom')
@@ -56,6 +57,9 @@ class WecomMessenger:
         self.on_sent = []
 
     def send_text(self, who, text, at=None):
+        text = remove_banned_emojis(text)
+        if not text:
+            return False
         for cb in self.on_sent:
             try:
                 cb(who, text)

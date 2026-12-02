@@ -917,6 +917,26 @@ def test_group_no_reply_when_staff_answers():
     assert desk.on_message('EWE群', '美杜莎Heidi', '我来') == 'staff'
 
 
+def test_banned_smile_emoji_never_sent():
+    from assistant.humanize import remove_banned_emojis
+    settings.configure(overrides={})
+    assert remove_banned_emojis('好的[微笑]稍等') == '好的稍等'
+    assert remove_banned_emojis('收到 🙂 马上看') == '收到 马上看'
+    assert remove_banned_emojis('在的/::)') == '在的'
+    assert remove_banned_emojis('[微笑]') == ''
+    assert remove_banned_emojis('收到～') == '收到～'
+    # 发群消息时也过滤：只剩表情就不发
+    clock = Clock()
+    m, desk, timers = _group_desk(clock)
+    from assistant.integration import BotMessenger
+    import contextlib
+    sent = []
+    wx = type('W', (), {'SendMsg': lambda self, msg, who, at=None: sent.append(msg)})()
+    bm = BotMessenger(wx, contextlib.nullcontext)
+    assert bm.send_text('EWE群', '收到[微笑]') and sent == ['收到']
+    assert bm.send_text('EWE群', '🙂') is False and sent == ['收到']
+
+
 def test_group_wecom_members_as_staff_option():
     clock = Clock()
     # 没勾选：企业微信账号也按名单判断
