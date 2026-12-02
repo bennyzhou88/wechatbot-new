@@ -458,6 +458,61 @@ console_handler = logging.StreamHandler()
 console_handler.setFormatter(formatter)
 logger.addHandler(console_handler)
 
+
+class DailyFileHandler(logging.FileHandler):
+    """日志按天写进 workspace/logs/bot_YYYYMMDD.log，只留最近 keep_days 天。
+
+    不用 TimedRotatingFileHandler：它靠改名轮换，Syncthing 正在读文件时
+    Windows 上改名会失败。这里到了新的一天直接换一个新文件名，不改名。
+    """
+
+    def __init__(self, log_dir, keep_days=14):
+        self.log_dir = log_dir
+        self.keep_days = keep_days
+        os.makedirs(log_dir, exist_ok=True)
+        self._day = time.strftime('%Y%m%d')
+        super().__init__(self._path(self._day), encoding='utf-8', delay=True)
+        self._cleanup()
+
+    def _path(self, day):
+        return os.path.join(self.log_dir, f'bot_{day}.log')
+
+    def _cleanup(self):
+        cutoff = time.time() - self.keep_days * 86400
+        try:
+            for name in os.listdir(self.log_dir):
+                p = os.path.join(self.log_dir, name)
+                if name.startswith('bot_') and name.endswith('.log') and os.path.getmtime(p) < cutoff:
+                    os.remove(p)
+        except OSError:
+            pass
+
+    def emit(self, record):
+        day = time.strftime('%Y%m%d')
+        if day != self._day:
+            self.acquire()
+            try:
+                if day != self._day:
+                    self._day = day
+                    if self.stream:
+                        self.stream.close()
+                        self.stream = None
+                    self.baseFilename = self._path(day)
+                    self._cleanup()
+            finally:
+                self.release()
+        super().emit(record)
+
+
+# 日志另存一份到文件（workspace/logs/），Syncthing 同步到开发电脑后可以直接查
+try:
+    file_handler = DailyFileHandler(os.path.join(
+        os.path.dirname(os.path.abspath(__file__)), 'workspace', 'logs'))
+    file_handler.setFormatter(formatter)
+    logger.addHandler(file_handler)
+except Exception as _e:
+    print(f'日志文件无法写入（只显示在窗口里）：{_e}')
+
 # --- 单实例锁：同一目录只允许一个 bot ---
 # 两个实例各连一份监听库，每条消息会被各回一遍（用户看到的就是「重复说两遍」）。
 # 锁由系统在进程退出时释放；重启（os.execv）前会先主动放锁。
@@ -1708,6 +1763,14 @@ def message_listener(msg, chat):
         else:
             original_content = f"[合并转发消息]: {mergecontent}"
     
+    # 助理：「群消息回复」管的客户群 → 交给助理（员工一段时间没回就自动回），不走原来的群聊逻辑
+    try:
+        if is_user_group_chat(who) and assistant_integration.on_group_message(
+                msg, who, sender, original_content):
+            return
+    except Exception as e:
+        logger.warning(f"助理处理群消息失败: {e}")
+
     # 助理：领导发来的文件（订单模板等）→ 找到本地路径交给智能体
     try:
         original_content = assistant_integration.annotate_incoming(msg, who, original_content)

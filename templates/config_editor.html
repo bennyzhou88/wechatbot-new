@@ -586,6 +586,11 @@ a:hover { color: var(--vl-accent) !important; }
         .duty-btn-secondary { background: transparent !important; border: 1px solid var(--vl-line, #555) !important; color: var(--vl-text, inherit) !important; }
         .duty-status { min-height: 1.4em; font-size: 13px; color: var(--vl-accent-soft, #4caf50); }
         .duty-status.error { color: var(--vl-danger, #e53935); }
+        .group-chip-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
+        .group-chip { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border: 1px solid var(--vl-line, #555); border-radius: 6px; max-width: 520px; }
+        .group-chip label { flex: 1; display: flex; align-items: center; gap: 8px; margin: 0; cursor: pointer; }
+        .group-chip button { flex: 0 0 auto; padding: 2px 10px; }
+        .group-chip-empty { opacity: .6; font-size: 13px; }
         label {
             display: block;
             margin-bottom: 8px;
@@ -2227,6 +2232,133 @@ a:hover { color: var(--vl-accent) !important; }
                         status.textContent = '保存失败：' + err.message;
                     }
                 });
+            })();
+
+            // ---------------- 群消息回复：前缀（可勾选）、员工名单、等待秒数，改完立即生效 ----------------
+            (function initGroupReply() {
+                const init = document.getElementById('groupReplyInitial');
+                if (!init) return;
+                let st = { prefix_options: [], prefixes: [], staff: [], wait: 30 };
+                try { st = Object.assign(st, JSON.parse(init.value || '{}')); } catch (e) {}
+                const clean = a => (Array.isArray(a) ? a : []).map(x => String(x).trim()).filter(Boolean);
+                st.prefix_options = clean(st.prefix_options);
+                st.prefixes = clean(st.prefixes);
+                st.staff = clean(st.staff);
+                st.prefixes.forEach(p => { if (!st.prefix_options.includes(p)) st.prefix_options.push(p); });
+
+                const prefixList = document.getElementById('groupPrefixList');
+                const staffList = document.getElementById('groupStaffList');
+                const waitInput = document.getElementById('groupWait');
+                const status = document.getElementById('groupReplyStatus');
+
+                function showStatus(text, isError) {
+                    status.textContent = text;
+                    status.classList.toggle('error', !!isError);
+                }
+
+                function chip(text, checkbox, onToggle, onRemove) {
+                    const row = document.createElement('div');
+                    row.className = 'group-chip';
+                    const label = document.createElement('label');
+                    if (checkbox) {
+                        const cb = document.createElement('input');
+                        cb.type = 'checkbox';
+                        cb.checked = checkbox.checked;
+                        cb.addEventListener('change', () => onToggle(cb.checked));
+                        label.appendChild(cb);
+                    }
+                    const span = document.createElement('span');
+                    span.textContent = text;
+                    label.appendChild(span);
+                    const del = document.createElement('button');
+                    del.type = 'button';
+                    del.className = 'duty-btn-secondary';
+                    del.textContent = '删除';
+                    del.addEventListener('click', onRemove);
+                    row.appendChild(label);
+                    row.appendChild(del);
+                    return row;
+                }
+
+                function empty(text) {
+                    const d = document.createElement('div');
+                    d.className = 'group-chip-empty';
+                    d.textContent = text;
+                    return d;
+                }
+
+                function render() {
+                    prefixList.innerHTML = '';
+                    if (!st.prefix_options.length) prefixList.appendChild(empty('还没有前缀，在下面添加'));
+                    st.prefix_options.forEach(p => {
+                        prefixList.appendChild(chip(p, { checked: st.prefixes.includes(p) },
+                            on => {
+                                st.prefixes = on ? st.prefixes.concat([p]).filter((x, i, a) => a.indexOf(x) === i)
+                                                 : st.prefixes.filter(x => x !== p);
+                                persist(on ? `已勾选「${p}」：群名以它开头的群开始自动回复` : `已取消「${p}」`);
+                            },
+                            () => {
+                                st.prefix_options = st.prefix_options.filter(x => x !== p);
+                                st.prefixes = st.prefixes.filter(x => x !== p);
+                                persist(`已删除前缀「${p}」`);
+                            }));
+                    });
+                    staffList.innerHTML = '';
+                    if (!st.staff.length) staffList.appendChild(empty('还没有员工，在下面添加'));
+                    st.staff.forEach(n => {
+                        staffList.appendChild(chip(n, null, null, () => {
+                            st.staff = st.staff.filter(x => x !== n);
+                            persist(`已从员工名单删除「${n}」`);
+                        }));
+                    });
+                    waitInput.value = st.wait;
+                }
+
+                async function persist(successText) {
+                    render();
+                    try {
+                        const res = await fetch('/group_reply', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify(st)
+                        });
+                        const data = await res.json().catch(() => ({}));
+                        if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+                        st = Object.assign(st, data);
+                        render();
+                        showStatus(successText, false);
+                    } catch (err) {
+                        showStatus('保存失败：' + err.message, true);
+                    }
+                }
+
+                function addFrom(inputId, listKey, alsoCheck, msg) {
+                    const input = document.getElementById(inputId);
+                    const v = input.value.trim();
+                    if (!v) { showStatus('请先输入内容', true); input.focus(); return; }
+                    if (!st[listKey].includes(v)) st[listKey].push(v);
+                    if (alsoCheck && !st.prefixes.includes(v)) st.prefixes.push(v);
+                    input.value = '';
+                    persist(msg(v));
+                }
+                const addPrefix = () => addFrom('groupPrefixNew', 'prefix_options', true,
+                    v => `已添加并勾选前缀「${v}」`);
+                const addStaff = () => addFrom('groupStaffNew', 'staff', false,
+                    v => `已添加员工「${v}」：他在群里说话机器人不回`);
+                document.getElementById('groupPrefixAdd').addEventListener('click', addPrefix);
+                document.getElementById('groupStaffAdd').addEventListener('click', addStaff);
+                document.getElementById('groupPrefixNew').addEventListener('keydown', e => {
+                    if (e.key === 'Enter') { e.preventDefault(); addPrefix(); }
+                });
+                document.getElementById('groupStaffNew').addEventListener('keydown', e => {
+                    if (e.key === 'Enter') { e.preventDefault(); addStaff(); }
+                });
+                waitInput.addEventListener('change', () => {
+                    const v = parseInt(waitInput.value, 10);
+                    st.wait = isNaN(v) ? 30 : Math.max(5, Math.min(600, v));
+                    persist(`已保存：客户说话后 ${st.wait} 秒内没有员工回复，机器人才回`);
+                });
+                render();
             })();
 
             // ---------------- 值班同事：名单可保存、下拉单选、选完立即生效 ----------------
@@ -4027,6 +4159,7 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
             <ul>
                 <li><a href="#" data-target="section-user-list">用户列表</a></li>
                 <li><a href="#" data-target="section-duty-colleague">工作助理 / 值班同事</a></li>
+                <li><a href="#" data-target="section-group-reply">群消息回复</a></li>
                 <li><a href="#" data-target="section-prompt-management">Prompt管理</a></li>
                 <li><a href="#" data-target="section-chat-model">Chat 模型配置</a></li>
                 <li><a href="#" data-target="section-image-recognition">图片/表情包识别</a></li>
@@ -4161,6 +4294,48 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
                             同事收到的转发带编号，例如【#3 客户：张三】。他回「#3 内容」或引用那条转发回复，机器人就把内容转给客户。
                         </small>
                     </div>
+                </div>
+
+                <div id="section-group-reply" class="content-panel">
+                    <h2>群消息回复</h2>
+                    <small>
+                        群名以<b>勾选的前缀</b>开头的群，客户在群里说话后，如果<b>员工在等待时间内没有回复</b>，机器人就 @客户 回一句"收到、稍等"之类的话（AI 按内容回，不答具体业务）。<br>
+                        员工回了，机器人就不回；员工刚在群里聊过（10 分钟内），机器人也不插嘴。<b>改完立即生效</b>，不用点「保存配置」，也不用重启。需要先打开「工作助理」的总开关。
+                    </small>
+                    <input type="hidden" id="groupReplyInitial" value='{{ {"prefix_options": (config.GROUP_PREFIX_OPTIONS or []), "prefixes": (config.GROUP_REPLY_PREFIXES or []), "staff": (config.GROUP_STAFF_LIST or []), "wait": (config.GROUP_REPLY_WAIT_SECONDS or 30)} | tojson }}'>
+
+                    <h3>群名前缀</h3>
+                    <div class="form-group">
+                        <div id="groupPrefixList" class="group-chip-list"></div>
+                        <div class="duty-row">
+                            <input type="text" id="groupPrefixNew" placeholder="例如：EWE、客服群（群名的开头几个字）" maxlength="60">
+                            <button type="button" id="groupPrefixAdd">添加前缀</button>
+                        </div>
+                        <small>勾上的前缀才生效。例如勾选「EWE」，就会管「EWE & ozzder 客服群」这类群。</small>
+                    </div>
+
+                    <h3>忽略员工</h3>
+                    <div class="form-group">
+                        <div id="groupStaffList" class="group-chip-list"></div>
+                        <div class="duty-row">
+                            <input type="text" id="groupStaffNew" placeholder="员工在你微信里显示的名字（有备注填备注）" maxlength="60">
+                            <button type="button" id="groupStaffAdd">添加员工</button>
+                        </div>
+                        <small>
+                            这些人在群里说的话不算客户消息，机器人不回；他们回复了客户，机器人也就不回了。<br>
+                            值班同事、领导、还有你自己（这个微信号）在群里说话，都自动算员工。<br>
+                            名字要和机器人日志里「用户 "xxx"」显示的一致。
+                        </small>
+                    </div>
+
+                    <h3>等待员工回复</h3>
+                    <div class="form-group">
+                        <div class="duty-row">
+                            <input type="number" id="groupWait" min="5" max="600" step="1" style="max-width:120px">
+                            <span>秒内没有员工回复，机器人才回（一般 30 秒）</span>
+                        </div>
+                    </div>
+                    <div id="groupReplyStatus" class="duty-status" aria-live="polite"></div>
                 </div>
 
                 <div id="section-fun-lab" class="content-panel">

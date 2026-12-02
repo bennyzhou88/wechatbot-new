@@ -33,17 +33,19 @@ def _signature(row):
 
 class SessionWatcher:
     def __init__(self, list_sessions, nickname_of, on_new_chat,
-                 is_listened=lambda name: False):
+                 is_listened=lambda name: False, on_scan=None):
         """
         list_sessions(): -> [{'username': ..., ...}]（wx._db.get_sessions）
         nickname_of(username): -> 备注/昵称
         on_new_chat(username, nickname, brand_new: bool)
         is_listened(nickname): 已经在监听的会话不重复处理
+        on_scan(rows): 每次扫描（包括第一次）都拿到完整会话列表，用来接入客户群
         """
         self.list_sessions = list_sessions
         self.nickname_of = nickname_of
         self.on_new_chat = on_new_chat
         self.is_listened = is_listened
+        self.on_scan = on_scan
         self._seen = None   # username -> signature
         self._stop = threading.Event()
 
@@ -54,6 +56,11 @@ class SessionWatcher:
             u = row.get('username')
             if u:
                 current[u] = _signature(row)
+        if self.on_scan is not None:
+            try:
+                self.on_scan(rows)
+            except Exception as e:
+                log.warning('接入客户群失败: %s', e)
         if self._seen is None:
             self._seen = current
             log.info('[助理] 会话基线已记录：%d 个会话。之后有新消息的私聊会被接入客服', len(current))

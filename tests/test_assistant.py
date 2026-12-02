@@ -858,6 +858,99 @@ def test_make_ack_writer_uses_prompt_file(tmp_path, monkeypatch):
     assert '客户：Hello' in sent['messages'][1]['content'] and '[图片]' in sent['messages'][1]['content']
 
 
+class GroupMessenger:
+    def __init__(self):
+        self.sent = []
+
+    def send_text(self, who, text, at=None):
+        self.sent.append((who, text, at))
+        return True
+
+
+def _group_desk(clock, overrides=None):
+    from assistant.group import GroupDesk
+    cfg = {'ASSISTANT_ENABLE': True, 'GROUP_REPLY_PREFIXES': ['EWE', '客服群'],
+           'GROUP_STAFF_LIST': ['小王'], 'DUTY_COLLEAGUE_OPTIONS': ['美杜莎Heidi']}
+    cfg.update(overrides or {})
+    settings.configure(overrides=cfg)
+    timers = []
+    m = GroupMessenger()
+    desk = GroupDesk(m, clock=clock, scheduler=lambda d, fn: timers.append((d, fn)))
+    return m, desk, timers
+
+
+def test_group_prefix_matching():
+    from assistant.group import group_matches
+    settings.configure(overrides={'GROUP_REPLY_PREFIXES': ['EWE', '客服群']})
+    assert group_matches('EWE & ozzder 客服群') and group_matches('客服群-悉尼')
+    assert not group_matches('布里斯班Kitty奶粉采购群') and not group_matches('')
+    settings.configure(overrides={'GROUP_REPLY_PREFIXES': []})
+    assert not group_matches('EWE & ozzder 客服群')          # 没勾选任何前缀 → 不管群
+
+
+def test_group_reply_when_no_staff_answers():
+    clock = Clock()
+    m, desk, timers = _group_desk(clock)
+    desk.ack_writer = lambda ctx, new: '收到，我帮您看一下～'
+    assert desk.on_message('EWE群', '张三', '这个还有吗') == 'scheduled'
+    assert desk.on_message('EWE群', '张三', '[图片]') == 'merged'      # 同一个客户接着说：只回一次
+    assert len(timers) == 1 and 30 <= timers[0][0] <= 35            # 等 30 秒左右
+    clock.t += 32
+    assert timers[0][1]() == 'ai_reply'
+    assert m.sent == [('EWE群', '收到，我帮您看一下～', '张三')]       # @客户
+
+
+def test_group_no_reply_when_staff_answers():
+    clock = Clock()
+    m, desk, timers = _group_desk(clock)
+    desk.on_message('EWE群', '张三', '这个还有吗')
+    clock.t += 10
+    assert desk.on_message('EWE群', '小王', '有的，稍等') == 'staff'   # 员工名单里的人
+    clock.t += 22
+    assert timers[0][1]() == 'skip:staff_replied' and m.sent == []
+    # 值班同事也算员工；账号自己（真人）在群里说话也算
+    desk.on_message('EWE群', '李四', '在吗')
+    clock.t += 5
+    assert desk.on_self_message('EWE群', '在的在的')
+    clock.t += 30
+    assert timers[1][1]() == 'skip:staff_replied' and m.sent == []
+    assert desk.on_message('EWE群', '美杜莎Heidi', '我来') == 'staff'
+
+
+def test_group_bot_echo_is_not_staff_and_recent_staff_blocks():
+    clock = Clock()
+    m, desk, timers = _group_desk(clock)
+    desk.on_message('EWE群', '张三', '你好')
+    clock.t += 35
+    timers[0][1]()
+    assert m.sent and not desk.on_self_message('EWE群', '@张三 ' + m.sent[0][1])  # 机器人自己的回流
+    # 员工 3 分钟前刚在群里聊过 → 有人在跟，机器人不插嘴
+    clock.t += 600
+    desk.on_message('EWE群', '小王', '大家好')
+    clock.t += 180
+    desk.on_message('EWE群', '王五', '请问发货了吗')
+    clock.t += 35
+    assert timers[-1][1]() == 'skip:staff_active'
+
+
+def test_group_hook_in_integration(tmp_path, monkeypatch):
+    integration, wx, names = _setup_integration(
+        tmp_path, monkeypatch, cfg_extra={'GROUP_REPLY_PREFIXES': ['EWE'], 'GROUP_STAFF_LIST': ['小王']})
+    integration._S.group.scheduler = lambda d, fn: None
+    img = types.SimpleNamespace(type='image')
+    assert integration.on_group_message(img, 'EWE 客服群', '张三', '') is True       # 图片不丢
+    assert integration._S.group._pending[('EWE 客服群', '张三')]['texts'] == ['[图片]']
+    assert integration.on_group_message(img, '别的群', '张三', '你好') is False      # 不管的群：原逻辑
+    assert integration.bypass_legacy_features('EWE 客服群')                         # 不走陪聊功能
+    # 会话列表里匹配前缀的群自动加监听
+    rows = [{'username': '1@chatroom'}, {'username': '2@chatroom'}, {'username': 'wxid_a'}]
+    nick = {'1@chatroom': 'EWE 悉尼群', '2@chatroom': '家人群'}.get
+    assert integration.listen_customer_groups(rows, nick) == ['EWE 悉尼群']
+    assert 'EWE 悉尼群' in wx.listening and '家人群' not in wx.listening
+    assert integration.listen_customer_groups(rows, nick) == []                     # 不重复加
+    integration._S = None
+
+
 def test_dual_time_shanghai_sydney():
     import datetime as dt
     from assistant.timezones import dual_stamp

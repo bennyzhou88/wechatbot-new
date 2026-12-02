@@ -410,6 +410,32 @@ def duty_colleague():
     return jsonify({'options': options, 'current': current})
 
 
+@app.route('/group_reply', methods=['POST'])
+@login_required
+def group_reply():
+    """群消息回复：群名前缀（候选 + 勾选）、员工名单、等待秒数。机器人运行中也能改，立即生效。"""
+    data = request.get_json(silent=True) or {}
+    options = _clean_duty_options(data.get('prefix_options', []))
+    checked = [p for p in _clean_duty_options(data.get('prefixes', [])) if p in options]
+    staff = _clean_duty_options(data.get('staff', []))
+    try:
+        wait = int(float(data.get('wait', 30)))
+    except (TypeError, ValueError):
+        wait = 30
+    wait = max(5, min(wait, 600))
+    values = {'GROUP_PREFIX_OPTIONS': options, 'GROUP_REPLY_PREFIXES': checked,
+              'GROUP_STAFF_LIST': staff, 'GROUP_REPLY_WAIT_SECONDS': wait}
+    try:
+        cfg = parse_config()
+        if any(k not in cfg for k in values):
+            validate_config()   # 老 config.py 先补上缺的键，update_config 只改已有的行
+        update_config(values)
+    except Exception as e:
+        app.logger.error(f"保存群消息回复设置失败: {e}")
+        return jsonify({'error': str(e)}), 500
+    return jsonify({'prefix_options': options, 'prefixes': checked, 'staff': staff, 'wait': wait})
+
+
 @app.route('/assistant_enable', methods=['POST'])
 @login_required
 def assistant_enable():

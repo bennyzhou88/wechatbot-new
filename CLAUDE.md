@@ -41,7 +41,7 @@
   - 下拉单选，名单可增删并保存到 `DUTY_COLLEAGUE_OPTIONS`。
   - 走 `/duty_colleague` 接口，**选完立即生效**，机器人运行中也能切换。
 - `bot.py` 的 `get_dynamic_config`：同一个键写了多次时取**最后一次**（以前取第一次）；容忍行尾 `# 注释`。
-- 测试：`python -m pytest tests/test_assistant.py -q`，共 39 个，用假微信和假模型，不需要登录微信。根目录 `test_wxbot.py` 是独立脚本，用 `python test_wxbot.py` 跑。
+- 测试：`python -m pytest tests/test_assistant.py -q`，共 44 个（测试里屏蔽了真实 config.py），用假微信和假模型，不需要登录微信。根目录 `test_wxbot.py` 是独立脚本，用 `python test_wxbot.py` 跑。
 - 使用说明：`assistant/README.md`；面向用户的测试步骤：`assistant/测试指南.md`。
 
 ## 关键配置（config.py 底部）
@@ -75,12 +75,18 @@
 - 上下文只在内存里（`CustomerDesk._dialog`，2 小时、最近 12 句）。
 - ⚠️ 2026-12-02 用户配置的 `space-bunny-free`（opencode.ai/zen）返回 "Model is unavailable"，那个接口的其它 free 模型也都 429/403。AI 应答和图片识别都用不了，需要用户换一个能用的模型（如 DeepSeek 官方 `deepseek-chat`）。
 
+## 群消息回复（2026-12-02 用户要求，v2026.12.2.6）
+- 配置页左侧菜单「群消息回复」（`/group_reply` 接口，改完立即生效）：群名前缀可增删、可勾选（`GROUP_PREFIX_OPTIONS` 全部候选，`GROUP_REPLY_PREFIXES` 已勾选），忽略员工名单 `GROUP_STAFF_LIST`，等待秒数 `GROUP_REPLY_WAIT_SECONDS`（30）。
+- `assistant/group.py` 的 `GroupDesk`：客户说话后等 30～35 秒；期间员工（名单 + 值班同事 + 领导 + 账号自己真人发言）说过话就不回；员工 `GROUP_STAFF_ACTIVE_MINUTES`（10）分钟内聊过也不插嘴；否则 AI（同 `prompts/客服应答.md`）或固定应答语，`SendMsg(at=客户)` 真 @，失败退回文字「@名字」。机器人自己发的回流靠 180 秒内文字匹配排除。
+- 接入：`SessionWatcher(on_scan=...)` 每次扫描调用 `integration.listen_customer_groups`，匹配前缀的群自动 `add_listen`；bot.py `message_listener` 在空消息检查之前调用 `on_group_message`（图片也不丢），处理了就 return；`bypass_legacy_features` 对客户群返回 True。
+- 员工名字匹配的是 `WxMessage.sender`（群成员的备注/昵称，不是群昵称）。
+
 ## 运行环境（重要）
 - **机器人实际跑在另一台电脑上**：路径是 `C:\欧兹德工作\AI工作区\GitHub\wechatbot-work`（Python 3.13）。这台电脑上的 `D:\AI工作区\github\wechatbot-work` 是开发目录。
 - 2026-12-02 起两边用 **Syncthing 同步整个文件夹**（有 `.stfolder`）：本机改的代码会自动到机器人电脑；机器人电脑的 `config.py`、`workspace/customer_state.json` 也会同步过来，可以直接读。
   - 两边同时改同一个文件会生成 `*.sync-conflict-*` 副本（不要提交）。
-  - 同步范围包括 `.git`，有损坏风险，建议用 `.stignore` 排除 `.git`、缓存和锁文件（已向用户提议，待确认）。
-  - 机器人日志目前只打在黑色窗口里、不写文件，看日志还得用户截图（已提议写到 `workspace/logs/`，待确认）。
+  - 本机 `.stignore`（Syncthing 不同步它本身）排除了 `.git`、`__pycache__`、`.pytest_cache`、`*.lock`、`AGENTS.md`。
+  - **机器人日志**：v2026.12.2.6 起写到 `workspace/logs/bot_YYYYMMDD.log`（按天、留 14 天），同步过来直接读，不用用户截图。
 
 ## WorkBuddy 混合架构（2026-12-01 本地会话）
 - 用户决定：机器人负责收发与分派、轻任务（订单填表、日程）自己做；重型任务（PPT、做图、复杂文件、网页操作）交给 WorkBuddy。
@@ -102,10 +108,10 @@
 - 配置网页的"保存配置"只能在机器人停止时使用（`/submit_config` 会拒绝）。
 - `vl_memory_bridge.py` 写死了 `D:\.zcode\...` 路径，在用户电脑上无效，但调用处都包了 try，会静默跳过。
 - 原版配置页本身就有两个 JS 报错（某元素为 null），不是我们改出来的。
-- 日志打印在黑色窗口里，助理相关的行以 `[助理]` 开头。
+- 日志打印在黑色窗口里，同时写到 `workspace/logs/`；助理相关的行以 `[助理]` 开头。
 
 ## 下一步（按优先级）
-1. 群消息接入客服（2026-12-02 已分析原因：发现新会话时跳过 `@chatroom`；bot.py 只处理 @机器人/关键词的群消息；客服流程按私聊设计）。等用户决定：管哪些群、群里应不应答、转回时是否 @提问人。
+1. 群消息回复（v2026.12.2.6 已做，⏳ 未实机测）：验证真 @ 是否成功（失败会退回在文字前写「@名字」）、员工名字与日志里的 sender 是否一致。群消息目前**不转给值班同事**（用户只要求自动应答）。
 2. 陪跑订单整理：拿领导的真实消息和模板调 `skills/excel_template/SKILL.md`。先配好 `AGENT_MODEL` 和 `LEADER_LIST`。
 3. 日程：拿真实场景测 .ics 导入 WPS 日历的效果。
 4. 可能的增强：

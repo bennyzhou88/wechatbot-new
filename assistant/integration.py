@@ -14,6 +14,7 @@ import time
 from . import roles, settings
 from .customer import CustomerDesk, strip_timestamp
 from .discovery import SessionWatcher
+from .group import GroupDesk, group_matches
 
 log = logging.getLogger('assistant')
 
@@ -28,7 +29,8 @@ class BotMessenger:
         self.guard = sending_guard
         self.on_sent = []   # 回调 (who, text)，用于区分"机器人发的"和"真人发的"
 
-    def send_text(self, who, text):
+    def send_text(self, who, text, at=None):
+        """at：群里要 @ 的人（群成员名）。真 @ 失败时退回在文字前面写「@名字」。"""
         text = (text or '').strip()
         if not text:
             return False
@@ -38,6 +40,14 @@ class BotMessenger:
             except Exception:
                 pass
         with self.guard():
+            if at:
+                try:
+                    self.wx.SendMsg(msg=text, who=who, at=at)
+                    log.info('[助理] 已发到群 %s（@%s）：%s', who, at, text[:80])
+                    return True
+                except Exception as e:
+                    log.warning('[助理] 在 %s 里 @%s 失败，改成直接写名字：%s', who, at, e)
+                    text = f'@{at} {text}'
             try:
                 self.wx.SendMsg(msg=text, who=who)
                 log.info('[助理] 已发给 %s：%s', who, text[:80])
@@ -137,6 +147,9 @@ class _State:
         self.desk = CustomerDesk(messenger)
         self.desk.ack_writer = make_ack_writer(llm_factory)
         messenger.on_sent.append(self.desk.record_bot_send)
+        self.group = GroupDesk(messenger)
+        self.group.ack_writer = self.desk.ack_writer
+        self.group_names = {}        # 群 username -> 群名（缓存，省得每次扫描都查库）
         self._agent = None
         self._agent_lock = threading.Lock()
         self.watcher = None
@@ -209,7 +222,8 @@ def setup(wx, get_config, user_names, add_listen, sending_guard, llm_factory):
                 list_sessions=lambda: db.get_sessions(limit=200),
                 nickname_of=db.get_nickname,
                 on_new_chat=_on_new_chat,
-                is_listened=lambda n: n in _S.user_names)
+                is_listened=lambda n: n in _S.user_names,
+                on_scan=lambda rows: listen_customer_groups(rows, db.get_nickname))
             _S.watcher.start()
             log.info('[助理] 新客户自动发现已启动')
     return _S
@@ -297,11 +311,63 @@ def wait_seconds(who, default, messages=None):
 
 
 def bypass_legacy_features(who):
-    """客户/领导会话不走原来的提醒解析、表情包等"陪聊"功能。"""
-    return role_of(who) in (roles.CUSTOMER, roles.LEADER, RELAYER)
+    """客户/领导会话、客户群不走原来的提醒解析、表情包、主动发消息等"陪聊"功能。"""
+    return role_of(who) in (roles.CUSTOMER, roles.LEADER, RELAYER) or (enabled() and group_matches(who))
+
+
+def listen_customer_groups(rows, nickname_of):
+    """会话列表里群名匹配「群消息回复」前缀、还没监听的群 → 开始监听。
+
+    每次扫描都跑一遍，所以配置页里新勾选的前缀几秒内就生效。
+    """
+    if not enabled():
+        return []
+    added = []
+    for row in rows or []:
+        u = row.get('username') or ''
+        if not u.endswith('@chatroom'):
+            continue
+        name = _S.group_names.get(u)
+        if name is None:
+            try:
+                name = nickname_of(u) or ''
+            except Exception:
+                name = ''
+            _S.group_names[u] = name
+        if not name or name in _S.user_names or not group_matches(name):
+            continue
+        try:
+            ok = _S.add_listen(name)
+        except Exception as e:
+            log.warning('[助理] 监听客户群 %s 出错：%s', name, e)
+            ok = False
+        if ok:
+            _S.user_names.append(name)
+            added.append(name)
+            log.info('[助理] 开始监听客户群：%s', name)
+        else:
+            _S.group_names[u] = ''      # 监听不上（名字重复等），别每次扫描都重试
+    return added
+
+
+def on_group_message(msg, who, sender, content):
+    """群里别人发的消息。属于「群消息回复」管的群就由这里处理，返回 True（bot 不再走原来的群聊逻辑）。"""
+    if not enabled() or not group_matches(who):
+        return False
+    if not (content or '').strip():
+        content = _MEDIA_PLACEHOLDER.get(getattr(msg, 'type', ''), '[消息]')
+    try:
+        _S.group.on_message(who, sender, content)
+    except Exception as e:
+        log.warning('[助理] 处理群 %s 的消息失败：%s', who, e)
+    return True
 
 
 def on_self_message(who, text):
+    if enabled() and group_matches(who):
+        if _S.group.on_self_message(who, text):
+            log.info('[助理] 群「%s」里我这边有人回复了，等待中的客户消息不再自动回复', who)
+        return
     if enabled() and role_of(who) == roles.CUSTOMER:
         if _S.desk.on_self_message(who, text):
             log.info('[助理] 检测到真人在和 %s 聊，机器人暂停应答', who)

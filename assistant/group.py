@@ -1,0 +1,177 @@
+# -*- coding: utf-8 -*-
+"""群消息回复：在指定前缀的客户群里，客户说话后如果员工一直没回，机器人回一句。
+
+规则（2026-12-02 用户定的）：
+  1. 只管群名以「已勾选的前缀」开头的群（配置页「群消息回复」里勾选）。
+  2. 员工名单（GROUP_STAFF_LIST，加上值班同事、领导）里的人发的消息不是客户消息，不回。
+     账号自己（真人）在群里说话也算员工。
+  3. 客户发消息后等 GROUP_REPLY_WAIT_SECONDS 秒（默认 30）：
+     这期间有员工在群里说过话 → 机器人不回；没有 → 机器人 @客户 回一句。
+  4. 员工刚在群里聊过（GROUP_STAFF_ACTIVE_MINUTES 分钟内），说明有人在跟，机器人也不插嘴。
+  5. 回什么：和私聊一样用 AI 应答（prompts/客服应答.md），AI 不可用时用固定应答语。
+"""
+import logging
+import random
+import threading
+import time
+
+from . import settings
+
+log = logging.getLogger('assistant.group')
+
+_ECHO_WINDOW = 180
+
+
+def _timer(delay, fn):
+    t = threading.Timer(delay, fn)
+    t.daemon = True
+    t.name = 'group-reply'
+    t.start()
+    return 'reply_scheduled'
+
+
+def enabled_prefixes():
+    """已勾选的群名前缀（配置页勾选的存在 GROUP_REPLY_PREFIXES；GROUP_PREFIX_OPTIONS 是全部候选）。"""
+    return [p for p in settings.get_list('GROUP_REPLY_PREFIXES') if p]
+
+
+def group_matches(name):
+    name = (name or '').strip()
+    return bool(name) and any(name.startswith(p) for p in enabled_prefixes())
+
+
+def staff_names():
+    names = set(settings.get_list('GROUP_STAFF_LIST'))
+    names.update(settings.get_list('DUTY_COLLEAGUE_OPTIONS'))
+    names.update(settings.get_list('LEADER_LIST'))
+    target = settings.get('CUSTOMER_FORWARD_TARGET')
+    if target:
+        names.add(target)
+    return {n.strip() for n in names if n and n.strip()}
+
+
+class GroupDesk:
+    def __init__(self, messenger, clock=time.time, scheduler=None, rng=random):
+        self.m = messenger
+        self.clock = clock
+        self.scheduler = scheduler or _timer
+        self.rng = rng
+        self.ack_writer = None          # 和私聊共用：ack_writer(上下文行, 新消息) -> 一句话
+        self._lock = threading.Lock()
+        self._pending = {}              # (群, 客户) -> {'first': 时间, 'texts': [...]}
+        self._last_staff = {}           # 群 -> 员工最后一次说话的时间
+        self._last_reply = {}           # (群, 客户) -> 机器人最后一次回他的时间
+        self._dialog = {}               # 群 -> [(时间, 名字, 文字)]，给 AI 当上下文
+        self._bot_sends = {}            # 群 -> [(时间, 文字)]，用来认出机器人自己发的消息回流
+
+    # ------------------------------------------------------------ 记录
+    def _remember(self, group, name, text):
+        text = (text or '').strip()
+        if not text:
+            return
+        now = self.clock()
+        lst = [x for x in self._dialog.get(group, []) if now - x[0] < 2 * 3600][-15:]
+        lst.append((now, name, text))
+        self._dialog[group] = lst
+
+    def _staff_spoke(self, group, name, text):
+        with self._lock:
+            self._last_staff[group] = self.clock()
+        self._remember(group, f'员工{name}' if name else '员工', text)
+
+    def on_self_message(self, group, text):
+        """账号自己在群里发的消息：机器人发的回流不算，真人发的算员工回复。返回是否算员工。"""
+        text = (text or '').strip()
+        now = self.clock()
+        for t, s in self._bot_sends.get(group, []):
+            if now - t < _ECHO_WINDOW and s and (s == text or s in text or text in s):
+                return False
+        self._staff_spoke(group, '', text)
+        return True
+
+    # ------------------------------------------------------------ 收消息
+    def on_message(self, group, sender, text):
+        """群里别人发的一条消息。返回 'staff' / 'scheduled' / 'merged'。"""
+        sender = (sender or '').strip()
+        if sender in staff_names():
+            self._staff_spoke(group, sender, text)
+            log.info('[助理] 群「%s」里员工 %s 说话了，这个群里等待中的客户消息不再自动回复', group, sender)
+            return 'staff'
+        now = self.clock()
+        self._remember(group, sender or '客户', text)
+        key = (group, sender)
+        with self._lock:
+            p = self._pending.get(key)
+            if p is not None:
+                p['texts'].append(text)
+                return 'merged'
+            self._pending[key] = {'first': now, 'texts': [text]}
+        wait = max(1.0, settings.get_float('GROUP_REPLY_WAIT_SECONDS')) + self.rng.uniform(0, 5)
+        log.info('[助理] 群「%s」客户 %s 发来消息，%.0f 秒内没有员工回复就由机器人回', group, sender, wait)
+        self.scheduler(wait, lambda: self._fire(group, sender))
+        return 'scheduled'
+
+    # ------------------------------------------------------------ 到点
+    def _fire(self, group, sender):
+        key = (group, sender)
+        with self._lock:
+            p = self._pending.pop(key, None)
+            last_staff = self._last_staff.get(group, 0)
+        if not p:
+            return None
+        try:
+            now = self.clock()
+            if last_staff >= p['first']:
+                log.info('[助理] 群「%s」员工已经回复，机器人不回 %s', group, sender)
+                return 'skip:staff_replied'
+            active = settings.get_float('GROUP_STAFF_ACTIVE_MINUTES') * 60
+            if last_staff and p['first'] - last_staff < active:
+                log.info('[助理] 群「%s」员工刚聊过，机器人不插嘴（%s）', group, sender)
+                return 'skip:staff_active'
+            if now - self._last_reply.get(key, 0) < settings.get_float('CUSTOMER_AI_ACK_MIN_GAP_SECONDS'):
+                return 'skip:too_soon'
+            text = self._ai_text(group, p['texts'])
+            if text == '':
+                return 'skip:ai'
+            kind = 'ai_reply' if text else 'reply'
+            if not text:
+                acks = settings.get_list('CUSTOMER_ACK_MESSAGES')
+                text = self.rng.choice(acks) if acks else ''
+            if not text:
+                return None
+            self._bot_sends.setdefault(group, []).append((now, text))
+            ok = self.m.send_text(group, text, at=sender or None)
+            if ok is False:
+                return None
+            self._remember(group, '我', text)
+            with self._lock:
+                self._last_reply[key] = now
+            return kind
+        except Exception:
+            log.exception('群「%s」自动回复 %s 失败', group, sender)
+            return None
+
+    def _ai_text(self, group, texts):
+        """AI 写一句；'' = AI 说不用回；None = 不可用，用固定应答语。"""
+        if self.ack_writer is None or \
+                str(settings.get('CUSTOMER_ACK_MODE') or '').strip().lower() != 'ai':
+            return None
+        n = len(texts)
+        lines = [f'{name}：{t}' for _ts, name, t in self._dialog.get(group, [])]
+        context = lines[:-n] if n else lines
+        try:
+            reply = self.ack_writer(context, list(texts))
+        except Exception as e:
+            log.warning('群里 AI 应答失败，改用固定应答语：%s', e)
+            return None
+        reply = (reply or '').strip()
+        if '</think>' in reply:
+            reply = reply.split('</think>', 1)[1].strip()
+        reply = reply.splitlines()[0].strip().strip('"“”\'「」') if reply else ''
+        if not reply:
+            return None
+        if reply.replace('。', '').replace('.', '') in ('不回复', '[不回复]', '（不回复）'):
+            return ''
+        if len(reply) > 60:
+            return None
+        return reply
