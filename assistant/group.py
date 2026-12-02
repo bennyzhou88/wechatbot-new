@@ -40,6 +40,20 @@ def group_matches(name):
     return bool(name) and any(name.startswith(p) for p in enabled_prefixes())
 
 
+def ack_mode_is_ai():
+    return str(settings.get('CUSTOMER_ACK_MODE') or '').strip().lower() == 'ai'
+
+
+def fallback_messages():
+    """AI 没给出可用的话时发什么：AI 模式用 CUSTOMER_AI_FALLBACK_MESSAGE（默认「你好，在的」），
+    没填或是固定模式就用 CUSTOMER_ACK_MESSAGES。"""
+    if ack_mode_is_ai():
+        msg = str(settings.get('CUSTOMER_AI_FALLBACK_MESSAGE') or '').strip()
+        if msg:
+            return [msg]
+    return settings.get_list('CUSTOMER_ACK_MESSAGES')
+
+
 def staff_names():
     names = set(settings.get_list('GROUP_STAFF_LIST'))
     names.update(settings.get_list('DUTY_COLLEAGUE_OPTIONS'))
@@ -126,7 +140,8 @@ class GroupDesk:
                 p['texts'].append(text)
                 return 'merged'
             self._pending[key] = {'first': now, 'texts': [text]}
-        wait = max(1.0, settings.get_float('GROUP_REPLY_WAIT_SECONDS')) + self.rng.uniform(0, 5)
+        # 设定秒数上下随机 5 秒（30 → 25～35 秒），显得不那么机械
+        wait = max(1.0, settings.get_float('GROUP_REPLY_WAIT_SECONDS') + self.rng.uniform(-5, 5))
         log.info('[助理] 群「%s」客户 %s 发来消息，%.0f 秒内没有员工回复就由机器人回', group, sender, wait)
         self.scheduler(wait, lambda: self._fire(group, sender))
         return 'scheduled'
@@ -155,7 +170,7 @@ class GroupDesk:
                 return 'skip:ai'
             kind = 'ai_reply' if text else 'reply'
             if not text:
-                acks = settings.get_list('CUSTOMER_ACK_MESSAGES')
+                acks = fallback_messages()
                 text = self.rng.choice(acks) if acks else ''
             if not text:
                 return None

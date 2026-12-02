@@ -537,9 +537,11 @@ def group_reply():
     except (TypeError, ValueError):
         quiet = 10
     quiet = max(0, min(quiet, 240))
+    fallback = ' '.join(str(data.get('fallback', '你好，在的') or '').split())[:60]
     values = {'GROUP_PREFIX_OPTIONS': options, 'GROUP_REPLY_PREFIXES': checked,
               'GROUP_STAFF_LIST': staff, 'GROUP_REPLY_WAIT_SECONDS': wait,
-              'GROUP_WECOM_AS_STAFF': wecom_staff, 'GROUP_STAFF_ACTIVE_MINUTES': quiet}
+              'GROUP_WECOM_AS_STAFF': wecom_staff, 'GROUP_STAFF_ACTIVE_MINUTES': quiet,
+              'CUSTOMER_AI_FALLBACK_MESSAGE': fallback}
     try:
         cfg = parse_config()
         if any(k not in cfg for k in values):
@@ -549,7 +551,7 @@ def group_reply():
         app.logger.error(f"保存群消息回复设置失败: {e}")
         return jsonify({'error': str(e)}), 500
     return jsonify({'prefix_options': options, 'prefixes': checked, 'staff': staff, 'wait': wait,
-                    'wecom_staff': wecom_staff, 'quiet': quiet})
+                    'wecom_staff': wecom_staff, 'quiet': quiet, 'fallback': fallback})
 
 
 @app.route('/assistant_enable', methods=['POST'])

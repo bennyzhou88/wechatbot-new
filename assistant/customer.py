@@ -24,6 +24,7 @@ import threading
 import time
 
 from . import humanize, settings
+from .group import fallback_messages
 from .timezones import dual_stamp
 
 log = logging.getLogger('assistant.customer')
@@ -257,7 +258,7 @@ class CustomerDesk:
                 return None
             kind = 'ai_ack' if text else 'ack'
             if not text:
-                acks = settings.get_list('CUSTOMER_ACK_MESSAGES')
+                acks = fallback_messages()
                 text = self.rng.choice(acks) if acks else ''
             if text and self._send(who, text, delay=False) is not False:
                 self._remember(who, '我', text)
@@ -295,6 +296,7 @@ class CustomerDesk:
     # ------------------------------------------------------------ 转给值班同事
     def _is_bot_text(self, text):
         canned = set(settings.get_list('CUSTOMER_ACK_MESSAGES'))
+        canned.add(str(settings.get('CUSTOMER_AI_FALLBACK_MESSAGE') or '').strip())
         canned.add(str(settings.get('CUSTOMER_GREETING') or '').strip())
         return text.strip() in canned
 

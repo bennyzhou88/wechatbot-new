@@ -2282,6 +2282,7 @@ a:hover { color: var(--vl-accent) !important; }
                 const waitInput = document.getElementById('groupWait');
                 const wecomStaff = document.getElementById('groupWecomStaff');
                 const quietInput = document.getElementById('groupQuiet');
+                const fallbackInput = document.getElementById('groupFallback');
                 const picker = document.getElementById('groupStaffPicker');
                 const status = document.getElementById('groupReplyStatus');
 
@@ -2348,6 +2349,7 @@ a:hover { color: var(--vl-accent) !important; }
                     waitInput.value = st.wait;
                     wecomStaff.checked = !!st.wecom_staff;
                     quietInput.value = st.quiet;
+                    fallbackInput.value = st.fallback == null ? '你好，在的' : st.fallback;
                 }
 
                 async function persist(successText) {
@@ -2399,6 +2401,11 @@ a:hover { color: var(--vl-accent) !important; }
                     st.quiet = isNaN(v) ? 10 : Math.max(0, Math.min(240, v));
                     persist(st.quiet ? `已保存：员工说过话后 ${st.quiet} 分钟内，机器人不插嘴`
                                      : '已保存：不限制，员工说过话后客户再说，机器人照样按等待时间回');
+                });
+                fallbackInput.addEventListener('change', () => {
+                    st.fallback = fallbackInput.value.trim();
+                    persist(st.fallback ? `已保存：AI 没响应时回「${st.fallback}」`
+                                        : '已保存：AI 没响应时从客户应答语里随机挑一句');
                 });
                 attachWechatSuggest(document.getElementById('groupStaffNew'),
                                     document.getElementById('groupStaffSuggest'), showStatus);
@@ -4538,7 +4545,7 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
                         群名以<b>勾选的前缀</b>开头的群，客户在群里说话后，如果<b>员工在等待时间内没有回复</b>，机器人就 @客户 回一句"收到、稍等"之类的话（AI 按内容回，不答具体业务）。<br>
                         员工回了，机器人就不回；员工刚在群里聊过（默认 10 分钟内，可在最下面改），机器人也不插嘴。<b>改完立即生效</b>，不用点「保存配置」，也不用重启。需要先打开「工作助理」的总开关。
                     </small>
-                    <input type="hidden" id="groupReplyInitial" value='{{ {"prefix_options": (config.GROUP_PREFIX_OPTIONS or []), "prefixes": (config.GROUP_REPLY_PREFIXES or []), "staff": (config.GROUP_STAFF_LIST or []), "wait": (config.GROUP_REPLY_WAIT_SECONDS or 30), "wecom_staff": (config.GROUP_WECOM_AS_STAFF is sameas true), "quiet": (config.GROUP_STAFF_ACTIVE_MINUTES if config.GROUP_STAFF_ACTIVE_MINUTES is number else 10)} | tojson }}'>
+                    <input type="hidden" id="groupReplyInitial" value='{{ {"prefix_options": (config.GROUP_PREFIX_OPTIONS or []), "prefixes": (config.GROUP_REPLY_PREFIXES or []), "staff": (config.GROUP_STAFF_LIST or []), "wait": (config.GROUP_REPLY_WAIT_SECONDS or 30), "wecom_staff": (config.GROUP_WECOM_AS_STAFF is sameas true), "quiet": (config.GROUP_STAFF_ACTIVE_MINUTES if config.GROUP_STAFF_ACTIVE_MINUTES is number else 10), "fallback": (config.CUSTOMER_AI_FALLBACK_MESSAGE if config.CUSTOMER_AI_FALLBACK_MESSAGE is string else '你好，在的')} | tojson }}'>
 
                     <h3>群名前缀</h3>
                     <div class="form-group">
@@ -4581,13 +4588,21 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
                     <div class="form-group">
                         <div class="duty-row">
                             <input type="number" id="groupWait" min="5" max="600" step="1" style="max-width:120px">
-                            <span>秒内没有员工回复，机器人才回（一般 30 秒）</span>
+                            <span>秒内没有员工回复，机器人才回（一般 30 秒；实际在这个数上下随机 5 秒，30 → 25～35 秒）</span>
                         </div>
                         <div class="duty-row" style="margin-top:8px">
                             <span>员工在群里说过话之后</span>
                             <input type="number" id="groupQuiet" min="0" max="240" step="1" style="max-width:120px">
                             <span>分钟内，机器人不插嘴（填 0 = 不限制，一般 10 分钟）</span>
                         </div>
+                    </div>
+
+                    <h3>AI 没响应时的固定回答</h3>
+                    <div class="form-group">
+                        <div class="duty-row">
+                            <input type="text" id="groupFallback" maxlength="60" placeholder="你好，在的" style="max-width:320px">
+                        </div>
+                        <small>AI 出错、超时（模型用不了）时，机器人改发这句话。群里和私聊客户都用它。留空 = 从「客户应答语」里随机挑一句。</small>
                     </div>
                     <div id="groupReplyStatus" class="duty-status" aria-live="polite"></div>
                 </div>

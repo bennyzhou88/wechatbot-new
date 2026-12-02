@@ -73,10 +73,12 @@
 - 现在 `CUSTOMER_ACK_MODE = 'ai'`（默认）：客户每批消息都由 AI 按内容回一句（两次至少隔 `CUSTOMER_AI_ACK_MIN_GAP_SECONDS` 45 秒），不答具体业务；提示词 `prompts/客服应答.md`（配置页 Prompt 编辑能改）。AI 出错/超时（`CUSTOMER_ACK_AI_TIMEOUT_SECONDS` 6 秒）/太长/输出「不回复」→ 退回固定应答语或不回。30 分钟冷却只对 fixed 模式生效。
 - AI 模式下应答到点时刻上限是 25−6=19 秒，留给模型时间，仍保证 25 秒内回。
 - 上下文只在内存里（`CustomerDesk._dialog`，2 小时、最近 12 句）。
+- v2026.12.3.0：AI 没给出可用的话时发 `CUSTOMER_AI_FALLBACK_MESSAGE`（默认「你好，在的」，配置页「群消息回复」可改，群和私聊共用，`group.fallback_messages()`）；固定模式或留空仍用 `CUSTOMER_ACK_MESSAGES`。
+- 模型地址/Key：配置页原有「Chat 模型配置」（DEEPSEEK_*，AI 应答和领导助理都用它）和「图片/表情包识别配置」（MOONSHOT_*），服务商选「其它」即可填任意 OpenAI 兼容地址；bot.py 启动时读，改完要重启机器人。
 - ⚠️ 2026-12-02 用户配置的 `space-bunny-free`（opencode.ai/zen）返回 "Model is unavailable"，那个接口的其它 free 模型也都 429/403。AI 应答和图片识别都用不了，需要用户换一个能用的模型（如 DeepSeek 官方 `deepseek-chat`）。
 
 ## 群消息回复（2026-12-02 用户要求，v2026.12.2.6）
-- 配置页左侧菜单「群消息回复」（`/group_reply` 接口，改完立即生效）：群名前缀可增删、可勾选（`GROUP_PREFIX_OPTIONS` 全部候选，`GROUP_REPLY_PREFIXES` 已勾选），忽略员工名单 `GROUP_STAFF_LIST`，等待秒数 `GROUP_REPLY_WAIT_SECONDS`（30）。
+- 配置页左侧菜单「群消息回复」（`/group_reply` 接口，改完立即生效）：群名前缀可增删、可勾选（`GROUP_PREFIX_OPTIONS` 全部候选，`GROUP_REPLY_PREFIXES` 已勾选），忽略员工名单 `GROUP_STAFF_LIST`，等待秒数 `GROUP_REPLY_WAIT_SECONDS`（30，实际上下随机 5 秒，用户 2026-12-03 要求）。
 - `assistant/group.py` 的 `GroupDesk`：客户说话后等 30～35 秒；期间员工（名单 + 值班同事 + 领导 + 账号自己真人发言）说过话就不回；员工 `GROUP_STAFF_ACTIVE_MINUTES`（10）分钟内聊过也不插嘴；否则 AI（同 `prompts/客服应答.md`）或固定应答语，`SendMsg(at=客户)` 真 @，失败退回文字「@名字」。机器人自己发的回流靠 180 秒内文字匹配排除。
 - 接入：`SessionWatcher(on_scan=...)` 每次扫描调用 `integration.listen_customer_groups`，匹配前缀的群自动 `add_listen`；bot.py `message_listener` 在空消息检查之前调用 `on_group_message`（图片也不丢），处理了就 return；`bypass_legacy_features` 对客户群返回 True。
 - 员工名字匹配的是 `WxMessage.sender`（群成员的备注/昵称，不是群昵称）。企业微信成员在个人微信库里存的是不带「@公司名」的名字（开发机实测：客服一号、排单、主客服）。

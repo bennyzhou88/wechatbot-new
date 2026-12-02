@@ -49,6 +49,8 @@ DEFAULTS = {
     'CUSTOMER_ACK_MODEL': '',
     # AI 应答最多等模型几秒（超时就用固定应答语，保证 25 秒内回）
     'CUSTOMER_ACK_AI_TIMEOUT_SECONDS': 6,
+    # AI 模式下 AI 没响应（出错/超时/写太长）时发的固定回答；留空 = 用 CUSTOMER_ACK_MESSAGES 里随机一句
+    'CUSTOMER_AI_FALLBACK_MESSAGE': '你好，在的',
     # AI 模式：两次应答至少隔多少秒（客户每发一批消息都回一句，但不刷屏）
     'CUSTOMER_AI_ACK_MIN_GAP_SECONDS': 45,
     # fixed 模式：同一个客户多少分钟内只应答一次（避免每句话都回"请稍等"）

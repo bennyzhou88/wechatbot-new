@@ -145,7 +145,7 @@ def test_customer_ack_once_then_notify(tmp_path):
     m, desk = _desk(tmp_path, clock)
     acts = desk.handle('客户A', ['[2026-12-01 Tuesday 10:00:00] 你好', '[2026-12-01 Tuesday 10:00:03] 在吗'])
     assert acts == ['ack', 'notify']
-    assert m.sent[0][0] == '客户A' and m.sent[0][2] in settings.DEFAULTS['CUSTOMER_ACK_MESSAGES']
+    assert m.sent[0][0] == '客户A' and m.sent[0][2] == settings.DEFAULTS['CUSTOMER_AI_FALLBACK_MESSAGE']
     assert m.sent[1][0] == '文件传输助手' and '你好\n在吗' in m.sent[1][2]
     # 冷却期内再来消息：不重复"请稍等"，但仍通知真人
     clock.t += 60
@@ -828,7 +828,7 @@ def test_ai_ack_fallbacks(tmp_path):
         raise TimeoutError('模型超时')
     desk.ack_writer = broken
     desk.schedule_ack('客户A', text='你好')
-    assert m.sent[0][2] in settings.DEFAULTS['CUSTOMER_ACK_MESSAGES']     # 出错 → 固定应答语
+    assert m.sent[0][2] == settings.DEFAULTS['CUSTOMER_AI_FALLBACK_MESSAGE']     # 出错 → 固定应答语
     m.sent.clear()
     clock.t += 100
     desk.ack_writer = lambda c, n: '不回复'
@@ -837,7 +837,7 @@ def test_ai_ack_fallbacks(tmp_path):
     clock.t += 100
     desk.ack_writer = lambda c, n: '这款奶粉 299 元，' + '详细说明' * 20
     desk.schedule_ack('客户A', text='多少钱')
-    assert m.sent[0][2] in settings.DEFAULTS['CUSTOMER_ACK_MESSAGES']     # 太长/跑题 → 固定应答语
+    assert m.sent[0][2] == settings.DEFAULTS['CUSTOMER_AI_FALLBACK_MESSAGE']     # 太长/跑题 → 固定应答语
     # AI 模式给模型留出时间：到点时刻最晚 25-6=19 秒
     import random
     desk.rng = random.Random(3)
@@ -894,10 +894,29 @@ def test_group_reply_when_no_staff_answers():
     desk.ack_writer = lambda ctx, new: '收到，我帮您看一下～'
     assert desk.on_message('EWE群', '张三', '这个还有吗') == 'scheduled'
     assert desk.on_message('EWE群', '张三', '[图片]') == 'merged'      # 同一个客户接着说：只回一次
-    assert len(timers) == 1 and 30 <= timers[0][0] <= 35            # 等 30 秒左右
+    assert len(timers) == 1 and 25 <= timers[0][0] <= 35            # 设定 30 秒，上下随机 5 秒
     clock.t += 32
     assert timers[0][1]() == 'ai_reply'
     assert m.sent == [('EWE群', '收到，我帮您看一下～', '张三')]       # @客户
+
+
+def test_group_ai_failure_uses_fallback_message():
+    clock = Clock()
+    m, desk, timers = _group_desk(clock)
+
+    def broken(ctx, new):
+        raise RuntimeError('Model is unavailable')
+    desk.ack_writer = broken
+    desk.on_message('EWE群', '张三', '在吗？')
+    clock.t += 31
+    assert timers[0][1]() == 'reply'
+    assert m.sent == [('EWE群', '你好，在的', '张三')]                # AI 没响应 → 固定回答
+    # 固定模式还是用客户应答语
+    m2, desk2, timers2 = _group_desk(clock, {'CUSTOMER_ACK_MODE': 'fixed'})
+    desk2.on_message('EWE群', '李四', '在吗？')
+    clock.t += 31
+    timers2[0][1]()
+    assert m2.sent[0][1] in settings.DEFAULTS['CUSTOMER_ACK_MESSAGES']
 
 
 def test_group_no_reply_when_staff_answers():
