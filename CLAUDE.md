@@ -93,6 +93,12 @@
   - `tools/calibrate_wecom.py`：画框预览 + 写 json（`--auto` 按颜色微调会话列表右边界和输入框，`--set` 手动改）。
   - 开发机只读实测：红点 4 个全对、会话名/标题全对、无变化时一次轮询 0.07 秒、首次 4 秒（加载模型）。**点击、粘贴发送、真 @、发文件都没实机测过**；纯图片（没字）认不出；配置页还没有企业微信设置页（改 config.py）。
 
+## 个人微信防风控节奏（2026-12-02，v2026.12.2.10）
+- wechatauto 自带 `rhythm` 模块，所有点击/按键/发送都经过它：弧线轨迹、`rhythm.point` 控件内随机落点、`nap` 只加长的随机等待、`gate` 发送间隔 + 2 分钟突发上限（状态存 `~/.wechatauto/rhythm.json`，跨进程）。
+- 以前 wxbot.py 设的是 fast 档（光标 3~6 步近乎瞬移）。现在 wxbot.py 注册了自定义 `balanced` 档并设为默认（8~16 步、间隔 1.2~3 秒、15 条/120 秒、冷却 10~25 秒），实测每条只比 fast 多约 0.4 秒。旧版 wechatauto 字段不同时退回 fast。
+- `config.py` 的 `WECHAT_RHYTHM`（DEFAULTS 里有，配置页会自动补键）；环境变量 `WECHATAUTO_RHYTHM` 优先。启动日志打印「拟人节奏档位」。
+- 企业微信开发已暂停（用户 2026-12-02 决定改用两个个人微信）。多开个人微信的分析：wxbot 默认窗口和数据库各自自动挑，两个微信同时开会读写错号——改之前机器人电脑只开一个微信。
+
 ## 运行环境（重要）
 - **机器人实际跑在另一台电脑上**：路径是 `C:\欧兹德工作\AI工作区\GitHub\wechatbot-work`（Python 3.13）。这台电脑上的 `D:\AI工作区\github\wechatbot-work` 是开发目录。
 - 2026-12-02 起两边用 **Syncthing 同步整个文件夹**（有 `.stfolder`）：本机改的代码会自动到机器人电脑；机器人电脑的 `config.py`、`workspace/customer_state.json` 也会同步过来，可以直接读。

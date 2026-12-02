@@ -1,6 +1,6 @@
 # 微信小秘
 
-![版本](https://img.shields.io/badge/版本-v2026.12.2.9-2ea44f)
+![版本](https://img.shields.io/badge/版本-v2026.12.2.10-2ea44f)
 ![平台](https://img.shields.io/badge/平台-Windows%2010%2F11-0078d6)
 ![微信](https://img.shields.io/badge/微信-4.1.12%2B-07c160)
 ![许可证](https://img.shields.io/badge/许可证-GPL--3.0-blue)
@@ -146,6 +146,7 @@ flowchart LR
 
 版本号格式是 **v年.月.日.序号**：当天每更新一次，序号加 1。
 
+- **v2026.12.2.10**：个人微信防风控节奏默认从 fast 改为新增的 balanced 档：鼠标走平滑弧线（8~16 步）、控件内随机落点、连发间隔 1.2~3 秒、2 分钟内超过 15 条才短暂冷却；每条消息只慢约 0.4 秒。`config.py` 的 `WECHAT_RHYTHM` 可改成 fast / natural / calm / off。
 - **v2026.12.2.9**：企业微信外部客户群（实验）：
   - 截图 + 本地离线 OCR（RapidOCR）读企业微信，红点靠像素颜色识别；所有区域按窗口比例裁剪，`tools/calibrate_wecom.py` 可在部署电脑上校准；
   - 客户说话后 30 秒没有员工回复 → @客户 应答，并整理转给值班同事（个人微信或企业微信）；领导在群里交代的任务交给领导任务助理，结果发回群里；

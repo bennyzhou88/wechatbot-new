@@ -14,7 +14,7 @@ wxbot —— 兼容层
 差异说明：
   * 消息接收走本地数据库轮询（每秒一次），延迟约 1~2 秒。
   * 发送走坐标/OCR（打开会话 -> 输入 -> 回车），比旧版稍慢；
-    默认用 wechatauto 的 fast 档节奏（见下方 WECHATAUTO_RHYTHM）。
+    默认用本项目的 balanced 拟人节奏档（见下方 WECHAT_RHYTHM）。
   * 语音转文字、合并转发解析在兼容层不支持，会安全降级
     （返回空值/记录日志），不影响其它功能；语音取不到时用
     WxMessage.voice_note() 说明原因（没在微信里播放过 vs 库/索引问题）。
@@ -34,11 +34,35 @@ import re
 import sqlite3
 import time
 
-# wechatauto 1.2.3 起对每次对外写动作（发送/点赞/评论…）默认按 natural 档限速：
-# 间隔 2.5~6s、120s 内 6 次后冷却 30~75s。本项目是连发多段的聊天机器人，
-# 会被拖住，所以默认改成 fast 档（间隔 0.6~1.4s、20 次/120s）。用户自己设的
-# 同名环境变量优先（setdefault），要更保守可设 WECHATAUTO_RHYTHM=natural。
-os.environ.setdefault("WECHATAUTO_RHYTHM", "fast")
+# 拟人节奏（防风控）。wechatauto 的每次点击/按键/发送都走 wechatauto.rhythm：
+# 鼠标弧线轨迹、控件内随机落点、等待加随机、两次发送最小间隔、2 分钟内发送次数上限。
+# 档位：fast（最快，光标近乎瞬移）< balanced（默认）< natural < calm（最保守）；off = 关掉。
+# 在 config.py 里设 WECHAT_RHYTHM；同名环境变量 WECHATAUTO_RHYTHM 优先。
+from wechatauto import rhythm as _rhythm
+
+# 本项目自己加的一档：鼠标走 8~16 步的平滑弧线（fast 只有 3~6 步，接近瞬移），
+# 连发间隔 1.2~3 秒，2 分钟内超过 15 次才冷却 10~25 秒（一次转发 9 张图 + 文字不会触发）。
+# 实测每条消息只比 fast 多约 0.4 秒；客户应答本来就随机等 10~25 秒，感觉不到。
+try:
+    _rhythm.PROFILES.setdefault("balanced", _rhythm.Profile(
+        "balanced", nap=(1.0, 1.25), gap=(1.2, 3.0), burst=15, window=120.0,
+        cooloff=(10.0, 25.0), steps=(8, 16), type_gap=(0.05, 0.12), key_hold=(0.05, 0.10)))
+    DEFAULT_RHYTHM = "balanced"
+except TypeError:            # 旧版 wechatauto 的档位字段不一样：退回原来的 fast，不影响启动
+    DEFAULT_RHYTHM = "fast"
+
+
+def configured_rhythm():
+    """config.py 里的 WECHAT_RHYTHM；没写或写错用 balanced。"""
+    try:
+        import config as _cfg
+        name = str(getattr(_cfg, "WECHAT_RHYTHM", "") or "").strip().lower()
+    except Exception:
+        name = ""
+    return name if name in _rhythm.PROFILES else DEFAULT_RHYTHM
+
+
+os.environ.setdefault("WECHATAUTO_RHYTHM", configured_rhythm())
 
 from wechatauto.wx import WeChat as _BaseWeChat
 from wechatauto.wx import Chat as _BaseChat
@@ -1181,6 +1205,9 @@ class WeChat(_BaseWeChat):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        p = _rhythm.profile()
+        log.info("拟人节奏档位：%s（鼠标 %s~%s 步，连发间隔 %s~%s 秒，2 分钟内最多 %s 条）",
+                 p.name, p.steps[0], p.steps[1], p.gap[0], p.gap[1], p.burst or "不限")
         self._media = MediaDownloader(self._db)
         self._recall_guard = None
         self._moment_db_cache = None

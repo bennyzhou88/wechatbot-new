@@ -72,6 +72,11 @@ DEFAULTS = {
     # 员工在群里聊过之后多少分钟内，机器人不插嘴（说明有人在跟）
     'GROUP_STAFF_ACTIVE_MINUTES': 10,
 
+    # ---- 个人微信操作的拟人节奏（防风控，wxbot.py 启动时读取，改完重启机器人生效）----
+    # balanced（默认，鼠标平滑弧线、随机落点，每条消息比 fast 多约 0.4 秒）
+    # fast（最快，光标近乎瞬移）/ natural（更慢更像人）/ calm（最保守，适合长时间挂机）/ off（关掉）
+    'WECHAT_RHYTHM': 'balanced',
+
     # ---- 企业微信（截图 + 本地 OCR 控制企业微信 PC 端，见 drivers/wecom_driver.py）----
     # 总开关。打开后机器人轮询企业微信（运行中切换几秒内生效）。需要 pip install rapidocr onnxruntime
     'WECOM_ENABLE': False,
