@@ -149,6 +149,10 @@ DEFAULTS = {
     'WORKBUDDY_DEFAULT_EXPERT': '',
     # 工作同事：他们私聊机器人说的话直接交给 WorkBuddy 专家（配置页「WorkBuddy 专家」里加）
     'WORK_COLLEAGUE_LIST': [],
+    # 工作同事停下多少秒没再发，才把这几条合在一起交给专家（等他说完）。
+    # WORK_COLLEAGUE_WAIT 按人单独设 {'小李': 8}，没设的人用 COLLEAGUE_MERGE_WAIT_SECONDS（配置页 WorkBuddy 专家里改）
+    'COLLEAGUE_MERGE_WAIT_SECONDS': 20,
+    'WORK_COLLEAGUE_WAIT': {},
     # 同事的任务这么多秒内做完就直接回结果；超过了才从 COLLEAGUE_ACK_MESSAGES 里随机挑一句先回（留空 = 不回）
     'COLLEAGUE_ACK_DELAY_SECONDS': 15,
     'COLLEAGUE_ACK_MESSAGES': ['好的，稍等', '收到，稍等一下', '稍等，我看看', '好，马上'],

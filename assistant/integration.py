@@ -356,6 +356,17 @@ def split_relays(messages):
     return relays, rest
 
 
+def colleague_wait(who):
+    """工作同事的合并等待秒数：先看 WORK_COLLEAGUE_WAIT 里给他单独设的，没有用 COLLEAGUE_MERGE_WAIT_SECONDS。"""
+    per = settings.get('WORK_COLLEAGUE_WAIT')
+    if isinstance(per, dict) and who in per:
+        try:
+            return max(1.0, float(per[who]))
+        except (TypeError, ValueError):
+            pass
+    return max(1.0, settings.get_float('COLLEAGUE_MERGE_WAIT_SECONDS'))
+
+
 def wait_seconds(who, default, messages=None):
     """消息合并等待时间：客户/领导各自可配，其它会话用原来的 QUEUE_WAITING_TIME。
 
@@ -367,7 +378,7 @@ def wait_seconds(who, default, messages=None):
     if r == roles.WORKER:
         if messages and all(parse_relay(m) for m in messages):
             return settings.get_float('RELAY_WAIT_SECONDS')
-        return settings.get_float('LEADER_MERGE_WAIT_SECONDS')
+        return colleague_wait(who)
     if r in (roles.LEADER, RELAYER):
         if messages and all(parse_relay(m) for m in messages):
             return settings.get_float('RELAY_WAIT_SECONDS')

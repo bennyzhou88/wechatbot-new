@@ -829,6 +829,17 @@ def test_colleague_slow_task_says_wait_once(tmp_path, monkeypatch):
     assert len(m.sent) == 2
 
 
+def test_colleague_merge_wait_per_person(tmp_path, monkeypatch):
+    monkeypatch.setitem(settings._overrides, 'WORK_COLLEAGUE_LIST', ['小李', '小王'])
+    monkeypatch.setitem(settings._overrides, 'COLLEAGUE_MERGE_WAIT_SECONDS', 12)
+    monkeypatch.setitem(settings._overrides, 'WORK_COLLEAGUE_WAIT', {'小李': 5})
+    from assistant import integration
+    monkeypatch.setattr(integration, 'role_of', lambda who: roles.WORKER)
+    assert integration.wait_seconds('小李', 99, ['整理表格']) == 5
+    assert integration.wait_seconds('小王', 99, ['整理表格']) == 12
+    assert integration.wait_seconds('小李', 99, ['#3 好的']) == settings.get_float('RELAY_WAIT_SECONDS')
+
+
 def test_work_colleague_routed_to_workbuddy(tmp_path, monkeypatch):
     from assistant import colleague, roles
     got = []

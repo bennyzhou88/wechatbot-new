@@ -572,7 +572,18 @@ def _workbuddy_state(cfg):
             'experts': [dict(e, checked=e['agent'] in chosen) for e in experts],
             'default': cfg.get('WORKBUDDY_DEFAULT_EXPERT') or '',
             'colleagues': [n for n in (cfg.get('WORK_COLLEAGUE_LIST') or []) if isinstance(n, str)],
+            'wait_default': _wait_num(cfg.get('COLLEAGUE_MERGE_WAIT_SECONDS'), 20),
+            'waits': {k: _wait_num(v, 20) for k, v in (cfg.get('WORK_COLLEAGUE_WAIT') or {}).items()
+                      if isinstance(k, str)} if isinstance(cfg.get('WORK_COLLEAGUE_WAIT'), dict) else {},
             'codebuddy': exe}
+
+
+def _wait_num(v, fallback):
+    """同事合并等待秒数：1～300 的整数。"""
+    try:
+        return max(1, min(300, int(round(float(v)))))
+    except (TypeError, ValueError):
+        return fallback
 
 
 @app.route('/workbuddy_experts', methods=['GET', 'POST'])
@@ -593,6 +604,14 @@ def workbuddy_experts():
                   'WORKBUDDY_EXPERTS': chosen, 'WORKBUDDY_DEFAULT_EXPERT': default}
         if 'colleagues' in data:
             values['WORK_COLLEAGUE_LIST'] = _clean_duty_options(data.get('colleagues', []))
+        if 'wait_default' in data:
+            values['COLLEAGUE_MERGE_WAIT_SECONDS'] = _wait_num(data.get('wait_default'), 20)
+        if isinstance(data.get('waits'), dict):
+            names = values.get('WORK_COLLEAGUE_LIST', cfg.get('WORK_COLLEAGUE_LIST') or [])
+            # 只留名单里还在的同事；和默认一样的不单独存
+            dflt = values.get('COLLEAGUE_MERGE_WAIT_SECONDS', _wait_num(cfg.get('COLLEAGUE_MERGE_WAIT_SECONDS'), 20))
+            values['WORK_COLLEAGUE_WAIT'] = {n: _wait_num(s, dflt) for n, s in data['waits'].items()
+                                             if n in names and _wait_num(s, dflt) != dflt}
         if any(k not in cfg for k in values):
             validate_config()   # 老 config.py 先补上缺的键
         update_config(values)
