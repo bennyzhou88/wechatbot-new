@@ -2315,6 +2315,141 @@ a:hover { color: var(--vl-accent) !important; }
                 });
             }
 
+            // ---------------- WorkBuddy 专家：勾选可用专家、选默认专家、测试，改完立即生效 ----------------
+            (function initWorkBuddy() {
+                const list = document.getElementById('wbList');
+                if (!list) return;
+                const enable = document.getElementById('wbEnable');
+                const status = document.getElementById('wbStatus');
+                const exeBox = document.getElementById('wbExe');
+                let st = { enable: false, experts: [], default: '', codebuddy: '' };
+                let loaded = false;
+
+                function say(text, isError) {
+                    status.textContent = text;
+                    status.classList.toggle('error', !!isError);
+                }
+
+                function render() {
+                    enable.checked = !!st.enable;
+                    exeBox.textContent = st.codebuddy ? ('codebuddy：' + st.codebuddy)
+                        : '这台电脑上找不到 codebuddy 命令（需要先安装并登录）';
+                    exeBox.classList.toggle('error', !st.codebuddy);
+                    list.innerHTML = '';
+                    if (!st.experts.length) {
+                        const d = document.createElement('div');
+                        d.className = 'group-chip-empty';
+                        d.textContent = '没找到召唤过的专家：先在 WorkBuddy 里召唤专家，再点「刷新专家列表」';
+                        list.appendChild(d);
+                        return;
+                    }
+                    st.experts.forEach(e => {
+                        const row = document.createElement('div');
+                        row.className = 'group-chip';
+                        const label = document.createElement('label');
+                        label.style.cssText = 'display:flex;align-items:center;gap:8px;flex:1;cursor:pointer';
+                        const cb = document.createElement('input');
+                        cb.type = 'checkbox';
+                        cb.checked = !!e.checked;
+                        cb.disabled = !e.usable;
+                        cb.addEventListener('change', () => { e.checked = cb.checked; save(); });
+                        const span = document.createElement('span');
+                        span.textContent = e.name + (e.profession && e.profession !== e.name ? '（' + e.profession + '）' : '')
+                            + (e.note ? ' — ' + e.note : '');
+                        label.appendChild(cb);
+                        label.appendChild(span);
+                        const def = document.createElement('label');
+                        def.style.cssText = 'display:flex;align-items:center;gap:4px;white-space:nowrap';
+                        const radio = document.createElement('input');
+                        radio.type = 'radio';
+                        radio.name = 'wbDefault';
+                        radio.checked = st.default === e.agent;
+                        radio.disabled = !e.checked;
+                        radio.addEventListener('change', () => { st.default = e.agent; save(); });
+                        def.appendChild(radio);
+                        def.appendChild(document.createTextNode('默认'));
+                        const test = document.createElement('button');
+                        test.type = 'button';
+                        test.className = 'duty-btn-secondary';
+                        test.textContent = '测试';
+                        test.disabled = !e.usable;
+                        test.addEventListener('click', () => testExpert(e, test));
+                        row.appendChild(label);
+                        row.appendChild(def);
+                        row.appendChild(test);
+                        list.appendChild(row);
+                    });
+                    if (st.default) {
+                        const clear = document.createElement('button');
+                        clear.type = 'button';
+                        clear.className = 'duty-btn-secondary';
+                        clear.style.marginTop = '6px';
+                        clear.textContent = '不用默认专家';
+                        clear.addEventListener('click', () => { st.default = ''; save(); });
+                        list.appendChild(clear);
+                    }
+                }
+
+                async function load() {
+                    say('正在读取 WorkBuddy 专家…');
+                    try {
+                        const res = await fetch('/workbuddy_experts');
+                        const data = await res.json();
+                        if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+                        st = data;
+                        loaded = true;
+                        render();
+                        say('找到 ' + st.experts.length + ' 个召唤过的专家');
+                    } catch (err) {
+                        say('读取失败：' + err.message, true);
+                    }
+                }
+
+                async function save() {
+                    const experts = st.experts.filter(e => e.checked).map(e => e.agent);
+                    if (!experts.includes(st.default)) st.default = '';
+                    say('正在保存…');
+                    try {
+                        const res = await fetch('/workbuddy_experts', {
+                            method: 'POST', headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ enable: enable.checked, experts, default: st.default })
+                        });
+                        const data = await res.json();
+                        if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+                        st = data;
+                        render();
+                        const d = st.experts.find(e => e.agent === st.default);
+                        say('已保存，立即生效。' + (st.enable ? '' : '（总开关没打开，机器人暂时不会用 WorkBuddy）')
+                            + (d ? ' 默认专家：' + d.name : ''));
+                    } catch (err) {
+                        say('保存失败：' + err.message, true);
+                    }
+                }
+
+                async function testExpert(e, btn) {
+                    btn.disabled = true;
+                    say('正在让「' + e.name + '」介绍自己，一般 5～20 秒…');
+                    try {
+                        const res = await fetch('/workbuddy_expert_test', {
+                            method: 'POST', headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ agent: e.agent })
+                        });
+                        const data = await res.json();
+                        if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+                        say('「' + e.name + '」回答（' + data.seconds + ' 秒）：' + data.reply);
+                    } catch (err) {
+                        say('「' + e.name + '」测试失败：' + err.message, true);
+                    } finally {
+                        btn.disabled = false;
+                    }
+                }
+
+                enable.addEventListener('change', save);
+                document.getElementById('wbRefresh').addEventListener('click', load);
+                document.querySelectorAll('a[data-target="section-workbuddy"]').forEach(a =>
+                    a.addEventListener('click', () => { if (!loaded) load(); }));
+            })();
+
             // ---------------- 群消息回复：前缀（可勾选）、员工名单、等待秒数，改完立即生效 ----------------
             (function initGroupReply() {
                 const init = document.getElementById('groupReplyInitial');
@@ -4428,6 +4563,7 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
                 <li><a href="#" data-target="section-user-list">用户列表</a></li>
                 <li><a href="#" data-target="section-duty-colleague">工作助理 / 值班同事</a></li>
                 <li><a href="#" data-target="section-group-reply">群消息回复</a></li>
+                <li><a href="#" data-target="section-workbuddy">WorkBuddy 专家</a></li>
                 <li><a href="#" data-target="section-wechat-account">微信账号</a></li>
                 <li><a href="#" data-target="section-prompt-management">Prompt管理</a></li>
                 <li><a href="#" data-target="section-chat-model">Chat 模型配置</a></li>
@@ -4655,6 +4791,31 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
                         <small>AI 出错、超时（模型用不了）时，机器人改发这句话。群里和私聊客户都用它。留空 = 从「客户应答语」里随机挑一句。</small>
                     </div>
                     <div id="groupReplyStatus" class="duty-status" aria-live="polite"></div>
+                </div>
+
+                <div id="section-workbuddy" class="content-panel">
+                    <h2>WorkBuddy 专家</h2>
+                    <small>
+                        领导交代的重活（做 PPT、做图、复杂文件、跟单……）可以交给 <b>WorkBuddy 里召唤过的专家</b>去做。<br>
+                        这里列出的是<b>这台电脑上</b> WorkBuddy 召唤过的专家（在 WorkBuddy 里召唤新专家后，点「刷新」就能看到）。<br>
+                        <b>勾选</b>的专家机器人才会用；选一个<b>默认专家</b>，领导没点名时交给它（不选 = 用普通 WorkBuddy）。<br>
+                        <b>改完立即生效</b>，不用点「保存配置」，也不用重启。
+                    </small>
+                    <div class="form-group">
+                        <div class="switch-item">
+                            <label for="wbEnable"><b>允许把任务交给 WorkBuddy</b></label>
+                            <div class="switch"><label class="switch-label"><input type="checkbox" id="wbEnable"><span class="slider round"></span></label></div>
+                        </div>
+                        <div id="wbExe" class="duty-status"></div>
+                    </div>
+                    <div class="form-group">
+                        <div class="duty-row">
+                            <button type="button" id="wbRefresh">刷新专家列表</button>
+                        </div>
+                        <div id="wbList" style="margin-top:8px"></div>
+                        <div id="wbStatus" class="duty-status" aria-live="polite"></div>
+                        <small>「测试」会让这个专家用一句话介绍自己（不让它碰任何文件），用来确认这台电脑上 codebuddy 已登录、专家能用。会用掉一点 WorkBuddy 额度。</small>
+                    </div>
                 </div>
 
                 <div id="section-fun-lab" class="content-panel">

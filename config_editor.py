@@ -554,6 +554,84 @@ def group_reply():
                     'wecom_staff': wecom_staff, 'quiet': quiet, 'fallback': fallback})
 
 
+# ---------------------------------------------------------------- WorkBuddy 专家
+def _workbuddy_state(cfg):
+    from assistant import workbuddy_experts as X
+    home = str(cfg.get('WORKBUDDY_HOME') or '').strip() or None
+    experts = X.list_experts(home or os.path.join(os.path.expanduser('~'), '.workbuddy'))
+    chosen = [a for a in (cfg.get('WORKBUDDY_EXPERTS') or []) if isinstance(a, str)]
+    exe = ''
+    try:
+        import shutil
+        exe = (cfg.get('WORKBUDDY_COMMAND') or '').strip()
+        if not (exe and os.path.exists(exe)):
+            exe = shutil.which('codebuddy.cmd') or shutil.which('codebuddy') or ''
+    except Exception:
+        exe = ''
+    return {'enable': cfg.get('WORKBUDDY_ENABLE') is True,
+            'experts': [dict(e, checked=e['agent'] in chosen) for e in experts],
+            'default': cfg.get('WORKBUDDY_DEFAULT_EXPERT') or '',
+            'codebuddy': exe}
+
+
+@app.route('/workbuddy_experts', methods=['GET', 'POST'])
+@login_required
+def workbuddy_experts():
+    """GET：列出 WorkBuddy 里召唤过的专家和勾选情况；POST：保存开关、勾选的专家、默认专家（立即生效）。"""
+    try:
+        cfg = parse_config()
+        if request.method == 'GET':
+            return jsonify(_workbuddy_state(cfg))
+        data = request.get_json(silent=True) or {}
+        known = {e['agent'] for e in _workbuddy_state(cfg)['experts']}
+        chosen = [a for a in _clean_duty_options(data.get('experts', [])) if a in known]
+        default = str(data.get('default') or '').strip()
+        if default not in chosen:
+            default = ''
+        values = {'WORKBUDDY_ENABLE': data.get('enable') is True,
+                  'WORKBUDDY_EXPERTS': chosen, 'WORKBUDDY_DEFAULT_EXPERT': default}
+        if any(k not in cfg for k in values):
+            validate_config()   # 老 config.py 先补上缺的键
+        update_config(values)
+        return jsonify(_workbuddy_state(parse_config()))
+    except Exception as e:
+        app.logger.error(f"WorkBuddy 专家设置失败: {e}")
+        return jsonify({'error': str(e)}), 500
+
+
+@app.route('/workbuddy_expert_test', methods=['POST'])
+@login_required
+def workbuddy_expert_test():
+    """让某个专家用一句话介绍自己：确认这台电脑上 codebuddy 已登录、专家能调用。不给它任何工具。"""
+    import subprocess
+    data = request.get_json(silent=True) or {}
+    agent = str(data.get('agent') or '').strip()
+    st = _workbuddy_state(parse_config())
+    exp = next((e for e in st['experts'] if e['agent'] == agent), None)
+    if exp is None or not exp['usable']:
+        return jsonify({'error': '这个专家在本机用不了：' + ((exp or {}).get('note') or '找不到')}), 400
+    if not st['codebuddy']:
+        return jsonify({'error': '找不到 codebuddy 命令。请先安装：npm install -g @tencent-ai/codebuddy-code，再运行一次 codebuddy 登录'}), 400
+    args = [st['codebuddy'], '-p', '--plugin-dir', exp['path'], '--agent', exp['agent'],
+            '--tools', '', '--max-turns', '1']
+    env = dict(os.environ, CODEBUDDY_SKIP_GIT_BASH_CHECK='1')
+    t0 = time.time()
+    try:
+        p = subprocess.run(args, input='用一句话介绍你是谁、擅长做什么'.encode('utf-8'),
+                           capture_output=True, timeout=120, env=env,
+                           creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    except subprocess.TimeoutExpired:
+        return jsonify({'error': '120 秒没有回应'}), 504
+    out = p.stdout.decode('utf-8', 'replace').strip()
+    err = p.stderr.decode('utf-8', 'replace').strip()
+    if p.returncode != 0:
+        hint = (err or out)[-400:]
+        if 'Authentication required' in hint or '/login' in hint:
+            hint = 'codebuddy 没有登录。请在这台电脑上打开命令行运行一次 codebuddy，用 /login 登录'
+        return jsonify({'error': hint or f'退出码 {p.returncode}'}), 500
+    return jsonify({'reply': out[-600:], 'seconds': round(time.time() - t0, 1)})
+
+
 # ---------------------------------------------------------------- 模型：获取列表 / 测试
 _MODEL_KEY_FIELDS = {'DEEPSEEK_API_KEY', 'MOONSHOT_API_KEY', 'ONLINE_API_KEY',
                      'ASSISTANT_API_KEY', 'FORUM_API_KEY'}

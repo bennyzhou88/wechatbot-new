@@ -142,6 +142,7 @@
 - 代码：`assistant/workbuddy.py`（任务目录、全局排队、超时杀进程树、收集新文件）+ 技能 `assistant/skills/workbuddy/`（工具 `workbuddy_task`）。配置项 `WORKBUDDY_*` 在 settings.py。
 - 权限：默认 `--permission-mode acceptEdits --allowedTools Read,Write,Edit,Glob,Grep`，不跳过确认。`--dangerously-skip-permissions` 由用户自己决定是否打开（Claude 的自动安全检查会拒绝替用户开启它）。
 - 本机已装 codebuddy 2.188.0 并登录；用假订单实测：纯文字提取 16 秒全对，安全模式下写 .md 简报 21 秒正确。
+- **WorkBuddy 专家（v2026.12.3.8）**：WorkBuddy 召唤过的专家记在 `~/.workbuddy/storage/<用户>/global/expert.json`（`recents`，含 agentName/localPath/expertType），每个专家是 CodeBuddy 插件目录（`agents/<agentName>.md`）。调用 `codebuddy -p --plugin-dir <localPath> --agent <agentName>`（agent 名写错不报错、悄悄用默认身份，所以先核对 md 文件存在）。`assistant/workbuddy_experts.py` 读列表；`WORKBUDDY_EXPERTS`（勾选）、`WORKBUDDY_DEFAULT_EXPERT`、`WORKBUDDY_HOME`；技能工具 `list_workbuddy_experts` + `workbuddy_task(expert=)`。配置页「WorkBuddy 专家」（`/workbuddy_experts` GET/POST、`/workbuddy_expert_test` 让专家一句话自我介绍，不给工具）。开发机实测跟单文员（order-clerk）8 秒正常回答。专家团（expertType=team）未测。机器人电脑上要装 codebuddy、登录、召唤同样的专家。下一步讨论中：「工作同事」名单通过微信直接给 WorkBuddy 专家派任务。
 - 待定：用户提到"把表格上传到下单平台"需要浏览器操作，平台和流程还没确定。
 
 ## 实机状态

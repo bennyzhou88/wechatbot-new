@@ -686,6 +686,67 @@ def test_workbuddy_disabled_and_sandboxed_inputs(tmp_path, monkeypatch):
     assert wb.build_args('cb')[:2] == ['cb', '-p']
 
 
+def _fake_workbuddy_home(tmp_path):
+    """仿 WorkBuddy 的目录：storage/<用户>/global/expert.json + 插件目录里的 agents/<名>.md。"""
+    home = tmp_path / 'wbhome'
+    plugins = home / 'plugins'
+    for agent in ('order-clerk', 'office-meeting-minutes-advisor'):
+        (plugins / agent / 'agents').mkdir(parents=True)
+        (plugins / agent / 'agents' / f'{agent}.md').write_text('---\nname: x\n---\n', encoding='utf-8')
+    g = home / 'storage' / 'user-1' / 'global'
+    g.mkdir(parents=True)
+    recents = [
+        {'name': '跟单文员', 'profession': '跟单文员', 'agentName': 'order-clerk',
+         'localPath': str(plugins / 'order-clerk'), 'expertType': 'agent'},
+        {'name': '会议纪要整理', 'profession': '会议纪要', 'agentName': 'office-meeting-minutes-advisor',
+         'localPath': str(plugins / 'office-meeting-minutes-advisor'), 'expertType': 'agent'},
+        {'name': '没下载的', 'agentName': 'ghost', 'localPath': str(plugins / 'ghost')},
+        {'name': '没有 agentName 的'},
+    ]
+    (g / 'expert.json').write_text(json.dumps({'recents': recents}, ensure_ascii=False), encoding='utf-8')
+    return str(home)
+
+
+def test_workbuddy_experts_listed_and_passed_to_codebuddy(tmp_path, monkeypatch):
+    from assistant import workbuddy_experts as X
+    home = _fake_workbuddy_home(tmp_path)
+    ex = X.list_experts(home)
+    assert [e['agent'] for e in ex] == ['order-clerk', 'office-meeting-minutes-advisor', 'ghost']
+    assert ex[0]['usable'] and not ex[2]['usable'] and '找不到' in ex[2]['note']
+
+    calls = []
+
+    def fake(args, prompt, cwd, timeout):
+        calls.append(args)
+        return 0, '跟单表做好了', ''
+
+    _wb_on(monkeypatch, tmp_path, fake, WORKBUDDY_HOME=home,
+           WORKBUDDY_EXPERTS=['order-clerk', 'office-meeting-minutes-advisor', 'ghost'],
+           WORKBUDDY_DEFAULT_EXPERT='order-clerk')
+    # 不点名：用默认专家（跟单文员）
+    out = _wb_tool()(_ctx(tmp_path), task='整理今天的订单')
+    i = calls[-1].index('--agent')
+    assert calls[-1][i + 1] == 'order-clerk' and '--plugin-dir' in calls[-1]
+    assert '跟单文员' in out
+    # 点名：按中文名找
+    _wb_tool()(_ctx(tmp_path), task='整理会议', expert='会议纪要')
+    assert calls[-1][calls[-1].index('--agent') + 1] == 'office-meeting-minutes-advisor'
+    # 不存在 / 没勾选的专家：不调用，告诉它有哪些
+    n = len(calls)
+    out = _wb_tool()(_ctx(tmp_path), task='x', expert='律师')
+    assert len(calls) == n and '找不到专家' in out and '跟单文员' in out
+    # 列专家的工具
+    from assistant.skills import load_skills
+    sk = {s.name: s for s in load_skills()}['workbuddy']
+    lister = {t['name']: t['handler'] for t in sk.tools}['list_workbuddy_experts']
+    text = lister(_ctx(tmp_path))
+    assert '跟单文员（默认）' in text and '没下载的' not in text
+    # 没有默认专家：普通 WorkBuddy，不带 --agent
+    _wb_on(monkeypatch, tmp_path, fake, WORKBUDDY_HOME=home, WORKBUDDY_EXPERTS=['order-clerk'])
+    _wb_tool()(_ctx(tmp_path), task='做图')
+    assert '--agent' not in calls[-1]
+
+
 def test_workbuddy_runs_one_task_at_a_time(tmp_path, monkeypatch):
     started, release, running, peak = threading.Event(), threading.Event(), [0], [0]
 

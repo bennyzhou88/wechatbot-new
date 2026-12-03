@@ -139,6 +139,12 @@ DEFAULTS = {
     # True = 跳过所有确认（--dangerously-skip-permissions），它能随意读写文件、执行命令、上网。
     # 只在你清楚风险、且任务内容可信时打开
     'WORKBUDDY_SKIP_PERMISSIONS': False,
+    # WorkBuddy 里召唤过的专家：配置页「WorkBuddy 专家」勾选（存英文名，比如 order-clerk = 跟单文员）
+    'WORKBUDDY_EXPERTS': [],
+    # 默认专家（英文名），留空 = 普通 WorkBuddy
+    'WORKBUDDY_DEFAULT_EXPERT': '',
+    # WorkBuddy 数据目录，留空 = C:\Users\<你>\.workbuddy
+    'WORKBUDDY_HOME': '',
 
     # ---- 回复节奏 ----
     # 同事答复转给客户前随机等多久（秒），模拟真人（客户应答的时间见 CUSTOMER_ACK_DELAY_*）

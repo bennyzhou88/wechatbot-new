@@ -44,8 +44,11 @@ def find_exe():
     return None
 
 
-def build_args(exe):
+def build_args(exe, expert=None):
+    """expert：workbuddy_experts.list_experts() 里的一项，给了就让 WorkBuddy 的这个专家来做。"""
     args = [exe, '-p']
+    if expert:
+        args += ['--plugin-dir', expert['path'], '--agent', expert['agent']]
     if settings.get('WORKBUDDY_SKIP_PERMISSIONS'):
         args.append('--dangerously-skip-permissions')
     else:
@@ -120,14 +123,29 @@ def busy():
         return _waiting > 0 or _LOCK.locked()
 
 
-def run_task(prompt, task_dir, input_files=(), on_queued=None):
+def resolve_expert(expert=None):
+    """expert 传名字/英文名 → 专家；不传用配置页选的默认专家；都没有返回 None（普通 CodeBuddy）。"""
+    from . import workbuddy_experts as X
+    key = expert if expert else settings.get('WORKBUDDY_DEFAULT_EXPERT')
+    if not key:
+        return None
+    e = X.find_expert(key)
+    if e is None:
+        names = '、'.join(X.label(x) for x in X.enabled_experts()) or '（配置页还没勾选任何专家）'
+        raise WorkBuddyError(f'找不到专家「{key}」。可用的专家：{names}')
+    return e
+
+
+def run_task(prompt, task_dir, input_files=(), on_queued=None, expert=None):
     """在 task_dir 里让 WorkBuddy 执行 prompt。
 
-    返回 {'text': 它的文字答复, 'files': [新生成或改动过的文件绝对路径]}。
+    expert：交给哪个 WorkBuddy 专家（名字或英文名）；不传用配置页选的默认专家。
+    返回 {'text': 它的文字答复, 'files': [新生成或改动过的文件绝对路径], 'expert': 专家显示名或 ''}。
     出错抛 WorkBuddyError（消息是给人看的中文）。
     """
     if not settings.get('WORKBUDDY_ENABLE'):
         raise WorkBuddyError('WorkBuddy 没有启用（配置 WORKBUDDY_ENABLE = True 后才能用）。')
+    exp = resolve_expert(expert)
     exe = find_exe() if runner is default_runner else 'codebuddy'
     if not exe:
         raise WorkBuddyError('找不到 codebuddy 命令。请先安装：npm install -g @tencent-ai/codebuddy-code，'
@@ -161,9 +179,9 @@ def run_task(prompt, task_dir, input_files=(), on_queued=None):
     with _LOCK:
         with _waiting_lock:
             _waiting -= 1
-        log.info('[助理] WorkBuddy 开始任务：%s', task_dir)
+        log.info('[助理] WorkBuddy 开始任务：%s（专家：%s）', task_dir, exp['name'] if exp else '默认')
         try:
-            code, out, err = runner(build_args(exe), full_prompt, task_dir, timeout)
+            code, out, err = runner(build_args(exe, exp), full_prompt, task_dir, timeout)
         except TimeoutError:
             raise WorkBuddyError(f'WorkBuddy 超过 {int(timeout)} 秒还没做完，已经停止。'
                                  f'可以把任务拆小一点再试。') from None
@@ -180,4 +198,5 @@ def run_task(prompt, task_dir, input_files=(), on_queued=None):
     after = _snapshot(task_dir)
     files = sorted(p for p, m in after.items() if before.get(p) != m)
     log.info('[助理] WorkBuddy 完成：%d 个新文件', len(files))
-    return {'text': text or '（WorkBuddy 没有文字输出）', 'files': files}
+    return {'text': text or '（WorkBuddy 没有文字输出）', 'files': files,
+            'expert': exp['name'] if exp else ''}
