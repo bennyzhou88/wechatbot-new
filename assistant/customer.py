@@ -32,6 +32,8 @@ log = logging.getLogger('assistant.customer')
 _TS_PREFIX = re.compile(r'^\[\d{4}-\d{2}-\d{2}[^\]]*\]\s*')
 # 机器人自己发出的消息在 N 秒内又以"自己发的"回流，用来区分是机器人还是真人在回
 _ECHO_WINDOW = 180
+# 群里客户的编号登记成「群名 + GROUP_SEP + 客户名」，和私聊客户区分开
+GROUP_SEP = '\x1f'
 
 
 def strip_timestamp(text):
@@ -96,13 +98,22 @@ class CustomerDesk:
         return self._state['tickets'].get(str(ticket))
 
     def relay(self, ticket, text):
-        """把同事的答复转给客户。返回 (成功?, 给同事看的说明)。"""
+        """把同事的答复转给客户。返回 (成功?, 给同事看的说明)。
+
+        群里的客户（编号登记成「群名\\x1f客户名」）：发回那个群并 @ 客户。
+        """
         who = self.customer_of(ticket)
         if not who:
             return False, f'找不到客户 #{ticket}，请核对编号。'
         text = (text or '').strip()
         if not text:
             return False, f'#{ticket} 后面没有内容，没有转发。'
+        if GROUP_SEP in who:
+            group, cust = who.split(GROUP_SEP, 1)
+            ok = self.m.send_text(group, text, at=cust or None)
+            if ok is False:
+                return False, f'转到群「{group}」给 {cust}（#{ticket}）失败，请人工处理。'
+            return True, f'已转到群「{group}」并 @{cust}（#{ticket}）'
         # 同事已接手：先标记，机器人不再自动应答
         with self._lock:
             self._state['last_human'][who] = self.clock()
@@ -341,9 +352,41 @@ class CustomerDesk:
         note = f"【#{tid} {kind}：{who}】\n{body}"
         if first:
             note += f"\n（引用这条消息回复，我会转给{who}）"
-        self.m.send_text(target, note)
+        ok = self.m.send_text(target, note)
+        if ok is False:
+            log.warning('[助理] 客户 %s 的消息转给值班同事 %s 失败', who, target)
+        else:
+            log.info('[助理] 客户 %s 的消息已转给值班同事 %s（#%s）', who, target, tid)
         for path in media:
             self.m.send_file(target, path)
+
+    def forward_group(self, group, customer, texts, first_ts, reply=None):
+        """群里客户说话、机器人代答之后，把客户的话转给值班同事（2026-12-03 用户要求）。
+
+        同事引用这条或回「#编号 内容」，机器人把内容发回群里并 @ 这位客户。
+        """
+        target = settings.get('CUSTOMER_FORWARD_TARGET') or settings.get('OWNER_NOTIFY_TARGET')
+        if not target:
+            log.warning('[助理] 没设置值班同事，群「%s」客户 %s 的消息没有转发', group, customer)
+            return False
+        if target == group:
+            return False
+        tid, first = self.ticket_for(f'{group}{GROUP_SEP}{customer}')
+        if first_ts and settings.get('CUSTOMER_FORWARD_DUAL_TIME'):
+            stamp = dual_stamp(first_ts)
+        else:
+            stamp = time.strftime('%m-%d %H:%M', time.localtime(first_ts or self.clock()))
+        lines = [f'【#{tid} 群客户：{customer}｜群：{group}】']
+        lines += [f'[{stamp}] {customer}：{t}' for t in texts if t]
+        if reply:
+            lines.append(f'（机器人已先回：{reply}）')
+        lines.append(f'（引用这条消息回复，我会发到群里并 @{customer}）')
+        ok = self.m.send_text(target, '\n'.join(lines))
+        if ok is False:
+            log.warning('[助理] 群「%s」客户 %s 的消息转给 %s 失败', group, customer, target)
+        else:
+            log.info('[助理] 群「%s」客户 %s 的消息已转给值班同事 %s（#%s）', group, customer, target, tid)
+        return ok
 
     def _format_items(self, who, items):
         max_media = int(settings.get_float('CUSTOMER_FORWARD_MAX_MEDIA'))

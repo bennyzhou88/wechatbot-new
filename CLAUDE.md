@@ -75,6 +75,7 @@
 - 上下文只在内存里（`CustomerDesk._dialog`，2 小时、最近 12 句）。
 - v2026.12.3.0：AI 没给出可用的话时发 `CUSTOMER_AI_FALLBACK_MESSAGE`（默认「你好，在的」，配置页「群消息回复」可改，群和私聊共用，`group.fallback_messages()`）；固定模式或留空仍用 `CUSTOMER_ACK_MESSAGES`。
 - 模型地址/Key：配置页原有「Chat 模型配置」（DEEPSEEK_*，AI 应答和领导助理都用它）和「图片/表情包识别配置」（MOONSHOT_*），服务商选「其它」即可填任意 OpenAI 兼容地址；bot.py 启动时读，改完要重启机器人。
+- 「获取可用模型」按钮调的 `/list_models` 以前**后台根本没有这个路由**（一直 404）。v2026.12.3.1 补上，并加 `/test_model`（「测试模型」按钮，识图区附 64×64 红图）；页面上 Key 是带 * 的隐藏版时按 `key_field` 用 config.py 里的真 Key。智谱地址 `https://open.bigmodel.cn/api/paas/v4`。
 - ⚠️ 2026-12-02 用户配置的 `space-bunny-free`（opencode.ai/zen）返回 "Model is unavailable"，那个接口的其它 free 模型也都 429/403。AI 应答和图片识别都用不了，需要用户换一个能用的模型（如 DeepSeek 官方 `deepseek-chat`）。
 
 ## 群消息回复（2026-12-02 用户要求，v2026.12.2.6）
@@ -83,6 +84,8 @@
 - 接入：`SessionWatcher(on_scan=...)` 每次扫描调用 `integration.listen_customer_groups`，匹配前缀的群自动 `add_listen`；bot.py `message_listener` 在空消息检查之前调用 `on_group_message`（图片也不丢），处理了就 return；`bypass_legacy_features` 对客户群返回 True。
 - 员工名字匹配的是 `WxMessage.sender`（群成员的备注/昵称，不是群昵称）。企业微信成员在个人微信库里存的是不带「@公司名」的名字（开发机实测：客服一号、排单、主客服）。
 - 坑（v2026.12.2.16 修）：运行中新建的群监听不上。`_S.group_names` 以前永久缓存，新群第一次扫描时 `get_nickname` 返回群 id 本身（库里还没有）或默认名，之后永远不重查；现在 (名字, 时间) 60 秒重查，监听失败 60 秒后重试。`WxMessage._nickname_of` 查不到时 `nickname_map(refresh=True)`（最多 60 秒一次，3.3 万联系人 0.07 秒）。
+- v2026.12.3.1：wechatauto 的 `at_member` 选中成员后 `input_text` 会 Ctrl+A+Delete 把 @ 清掉（实机发出的消息没有 @），`wxbot.WeChat._send_at` 自己做：打「@」→ OCR 成员弹层点人 → 直接 Ctrl+V 正文 → `click_send`（`_pending_text=None` 跳过比对）；找不到人抛 RuntimeError，`BotMessenger` 退回文字「@名字」。⏳ 未实机测。
+- v2026.12.3.1：群里机器人代答后 `GroupDesk.on_replied = CustomerDesk.forward_group` 转给值班同事，编号登记为「群名\x1f客户名」（`customer.GROUP_SEP`），`relay` 遇到这种编号就发回群里并 @ 客户。AI 判「不回复」或员工已回的不转。
 - ⚠️ 机器人看到的名字是**备注优先**（nickname_map）：开发机上「悉尼:喵喵生活管家」机器人看到的是「Heidi 2」。
 - v2026.12.2.15：配置页从微信选人：`/wechat_people?q=`（search_contact）和 `?groups=1`（前缀匹配群的成员，`wechat_accounts.prefix_group_members`），按 WECHAT_ACCOUNT 打开那个号的库，缓存 10 分钟；`GROUP_STAFF_ACTIVE_MINUTES` 配置页可改。
 - v2026.12.2.13：勾选项 `GROUP_WECOM_AS_STAFF`（默认关）：发送人 `sender_wxid` 以 `@openim` 结尾（企业微信账号）就算员工；`GroupDesk.on_message(..., sender_id=)`。
@@ -150,7 +153,7 @@
 - 日志打印在黑色窗口里，同时写到 `workspace/logs/`；助理相关的行以 `[助理]` 开头。
 
 ## 下一步（按优先级）
-1. 群消息回复（v2026.12.2.6 已做，⏳ 未实机测）：验证真 @ 是否成功（失败会退回在文字前写「@名字」）、员工名字与日志里的 sender 是否一致。群消息目前**不转给值班同事**（用户只要求自动应答）。
+1. 群消息回复（v2026.12.2.6 已做，⏳ 未实机测）：验证真 @ 是否成功（失败会退回在文字前写「@名字」）、员工名字与日志里的 sender 是否一致。群里机器人代答后会转给值班同事（v2026.12.3.1）。
 2. 陪跑订单整理：拿领导的真实消息和模板调 `skills/excel_template/SKILL.md`。先配好 `AGENT_MODEL` 和 `LEADER_LIST`。
 3. 日程：拿真实场景测 .ics 导入 WPS 日历的效果。
 4. 可能的增强：

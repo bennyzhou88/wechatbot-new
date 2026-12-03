@@ -1339,8 +1339,61 @@ class WeChat(_BaseWeChat):
     # 发送会动鼠标/键盘/剪贴板：拿全局界面锁，和企业微信驱动排队（drivers/base.py）
     def SendMsg(self, msg, who=None, **kwargs):
         who = self._display_name(who)
+        at = kwargs.pop("at", None)
         with ui_operation("个微发消息"):
+            if at:
+                member = at[0] if isinstance(at, (list, tuple)) else at
+                return self._send_at(str(member), msg, who)
             return super().SendMsg(msg, who=who, **kwargs)
+
+    def _send_at(self, member, text, who):
+        """群里真 @ 某人再发文字。
+
+        wechatauto 自带的 at_member 选中成员后，粘贴正文前会按 Ctrl+A、Delete 清空输入框，
+        把刚选好的「@某人」也删掉了，结果发出去的消息没有 @（2026-12-03 实机发现）。
+        这里自己做：清空 → 打「@」→ 在弹出的成员列表里 OCR 找到这个人点一下 → 直接粘贴正文（不清空）→ 回车。
+        找不到这个人时抛 RuntimeError，输入框收拾干净，调用方改成文字「@名字」再发。
+        """
+        from wechatauto import guia as _g
+        from wechatauto import rhythm as _rhythm
+        gui = self._gui
+        if not gui.ensure_visible():
+            raise RuntimeError("微信窗口不可见（可能锁屏）")
+        if who:
+            gui.open_chat(who)
+            time.sleep(0.8)
+        box = gui.get_input_box()
+        if not box or not gui.focus_input(box):
+            raise RuntimeError("找不到输入框")
+        gui._input.key(_g.VK_A, ctrl=True)      # 先清掉框里残留的东西
+        gui._input.key(_g.VK_DELETE)
+        gui._input.type_unicode("@")
+        time.sleep(0.9)
+        popup = (gui.right_pane_left, max(80, box[1] - 500), gui.render_w, box[1])
+        target = None
+        for t, x, yy, w, h in gui.ocr(popup):
+            t = (t or "").strip()
+            if t and (member in t or t.startswith(member)):
+                target = _rhythm.point((x, yy, x + w, yy + h))
+                break
+        if not target:
+            gui._input.key(_g.VK_ESCAPE)          # 关掉成员列表，删掉打出来的「@」
+            time.sleep(0.2)
+            gui.focus_input(box)
+            gui._input.key(_g.VK_A, ctrl=True)
+            gui._input.key(_g.VK_DELETE)
+            raise RuntimeError(f"成员列表里没找到「{member}」")
+        gui.wx_click(gui.origin_x + target[0], gui.origin_y + target[1])
+        time.sleep(0.6)
+        if text:
+            if gui.set_clipboard(text) is False:
+                raise RuntimeError("剪贴板写入失败")
+            gui._input.key(_g.VK_V, ctrl=True)    # 不按 Ctrl+A：保留前面的「@某人」
+            time.sleep(0.6)
+        gui._pending_text = None                  # 框里是「@某人 正文」，跳过逐字比对
+        gui._last_input_box = box
+        gui.click_send()
+        return True
 
     def SendFiles(self, filepath, who=None, **kwargs):
         who = self._display_name(who)

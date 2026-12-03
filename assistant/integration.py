@@ -151,7 +151,7 @@ class _State:
         self.desk = CustomerDesk(messenger)
         self.desk.ack_writer = make_ack_writer(llm_factory)
         messenger.on_sent.append(self.desk.record_bot_send)
-        self.group = GroupDesk(messenger)
+        self.group = GroupDesk(messenger, on_replied=self.desk.forward_group)
         self.group.ack_writer = self.desk.ack_writer
         self.group_names = {}        # 群 username -> (群名, 查的时间)；60 秒后重查
         self.group_listen_fail = {}  # 群名 -> 上次监听失败的时间

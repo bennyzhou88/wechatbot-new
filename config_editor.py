@@ -554,6 +554,152 @@ def group_reply():
                     'wecom_staff': wecom_staff, 'quiet': quiet, 'fallback': fallback})
 
 
+# ---------------------------------------------------------------- 模型：获取列表 / 测试
+_MODEL_KEY_FIELDS = {'DEEPSEEK_API_KEY', 'MOONSHOT_API_KEY', 'ONLINE_API_KEY',
+                     'ASSISTANT_API_KEY', 'FORUM_API_KEY'}
+
+
+def _model_request_params(data):
+    """从请求里取 (接口地址, API Key)。页面上 Key 显示成带 * 的隐藏版时，用 config.py 里存的真 Key。"""
+    base = str(data.get('base_url') or '').strip().rstrip('/')
+    for tail in ('/chat/completions', '/models'):
+        if base.endswith(tail):
+            base = base[:-len(tail)].rstrip('/')
+    key = str(data.get('api_key') or '').strip()
+    field = str(data.get('key_field') or '').strip()
+    if (not key or is_hidden_api_key(key)) and field in _MODEL_KEY_FIELDS:
+        try:
+            key = str(parse_config().get(field, '') or '').strip()
+        except Exception:
+            key = ''
+    return base, key
+
+
+def _model_url_hint(base):
+    """地址填成官网首页之类的常见错误，给一句提示。"""
+    if not base.startswith(('http://', 'https://')):
+        return '地址要以 http:// 或 https:// 开头。'
+    path = base.split('://', 1)[1].partition('/')[2]
+    if not path:
+        return ('地址只有网站域名，通常还要带接口路径，比如 DeepSeek 是 https://api.deepseek.com，'
+                '智谱是 https://open.bigmodel.cn/api/paas/v4，硅基流动是 https://api.siliconflow.cn/v1。')
+    return ''
+
+
+def _model_http_error(resp):
+    try:
+        body = resp.json()
+        err = body.get('error') if isinstance(body, dict) else None
+        msg = (err.get('message') if isinstance(err, dict) else err) or body.get('message') or body
+    except Exception:
+        msg = (resp.text or '').strip()
+    msg = str(msg)[:300]
+    tips = {401: 'API Key 不对或已失效。', 403: '没有权限（Key 不对、没开通这个模型或余额不足）。',
+            404: '接口地址不对（或这个服务不提供这个功能）。', 429: '请求太多或额度用完了，稍后再试。'}
+    tip = tips.get(resp.status_code, '')
+    return f'HTTP {resp.status_code}：{msg}' + (f'\n{tip}' if tip else '')
+
+
+@app.route('/list_models', methods=['POST'])
+@login_required
+def list_models():
+    """按页面上填的地址和 Key 调 GET {地址}/models，返回模型名列表。"""
+    import requests
+    data = request.get_json(silent=True) or {}
+    base, key = _model_request_params(data)
+    if not base:
+        return jsonify({'ok': False, 'error': '请先填写 API 地址'})
+    hint = _model_url_hint(base)
+    url = base + '/models'
+    try:
+        resp = requests.get(url, headers={'Authorization': f'Bearer {key}'} if key else {}, timeout=20)
+    except Exception as e:
+        return jsonify({'ok': False, 'url': url,
+                        'error': f'连不上 {url}：{e}' + (f'\n{hint}' if hint else '')})
+    if resp.status_code != 200:
+        err = _model_http_error(resp)
+        if resp.status_code == 404:
+            err += '\n有些服务（比如智谱）不提供模型列表，直接在输入框里手填模型名，再点「测试模型」就行。'
+        return jsonify({'ok': False, 'url': url, 'error': err + (f'\n{hint}' if hint else '')})
+    try:
+        body = resp.json()
+    except Exception:
+        return jsonify({'ok': False, 'url': url,
+                        'error': '返回的不是 JSON，可能地址填成了网页地址。' + (f'\n{hint}' if hint else '')})
+    items = body.get('data') if isinstance(body, dict) else body
+    if not isinstance(items, list) and isinstance(body, dict):
+        items = body.get('models')
+    names = []
+    for it in items or []:
+        name = it.get('id') or it.get('name') if isinstance(it, dict) else it
+        if name and str(name) not in names:
+            names.append(str(name))
+    return jsonify({'ok': True, 'url': url, 'models': sorted(names)})
+
+
+def _tiny_test_png():
+    """测识图用的小图：64×64 纯红色 PNG（不依赖 PIL）。"""
+    import struct
+    import zlib
+    w = h = 64
+    raw = b''.join(b'\x00' + b'\xff\x00\x00' * w for _ in range(h))
+
+    def chunk(tag, payload):
+        return (struct.pack('>I', len(payload)) + tag + payload
+                + struct.pack('>I', zlib.crc32(tag + payload) & 0xffffffff))
+    return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0))
+            + chunk(b'IDAT', zlib.compress(raw)) + chunk(b'IEND', b''))
+
+
+@app.route('/test_model', methods=['POST'])
+@login_required
+def test_model():
+    """真的发一条消息给模型，看它能不能回。vision=true 时附一张红色小图，看能不能识图。"""
+    import requests
+    data = request.get_json(silent=True) or {}
+    base, key = _model_request_params(data)
+    model = str(data.get('model') or '').strip()
+    vision = data.get('vision') is True
+    if not base:
+        return jsonify({'ok': False, 'error': '请先填写 API 地址'})
+    if not model or model == 'other':
+        return jsonify({'ok': False, 'error': '请先选择或填写模型名'})
+    hint = _model_url_hint(base)
+    url = base + '/chat/completions'
+    if vision:
+        img = 'data:image/png;base64,' + base64.b64encode(_tiny_test_png()).decode()
+        content = [{'type': 'text', 'text': '这张图片是什么颜色？只用两三个字回答。'},
+                   {'type': 'image_url', 'image_url': {'url': img}}]
+    else:
+        content = '请只回复两个字：收到'
+    payload = {'model': model, 'messages': [{'role': 'user', 'content': content}],
+               'max_tokens': 50, 'temperature': 0.1, 'stream': False}
+    headers = {'Content-Type': 'application/json'}
+    if key:
+        headers['Authorization'] = f'Bearer {key}'
+    t0 = time.time()
+    try:
+        resp = requests.post(url, json=payload, headers=headers, timeout=60)
+    except Exception as e:
+        return jsonify({'ok': False, 'url': url,
+                        'error': f'连不上 {url}：{e}' + (f'\n{hint}' if hint else '')})
+    secs = round(time.time() - t0, 1)
+    if resp.status_code != 200:
+        return jsonify({'ok': False, 'url': url, 'seconds': secs,
+                        'error': _model_http_error(resp) + (f'\n{hint}' if hint else '')})
+    try:
+        body = resp.json()
+        msg = body['choices'][0]['message']
+        reply = (msg.get('content') or msg.get('reasoning_content') or '').strip()
+    except Exception:
+        return jsonify({'ok': False, 'url': url, 'seconds': secs,
+                        'error': '返回格式不是 OpenAI 接口的样子：' + (resp.text or '')[:200]})
+    if '</think>' in reply:
+        reply = reply.split('</think>', 1)[1].strip()
+    return jsonify({'ok': True, 'url': url, 'model': model, 'seconds': secs,
+                    'reply': reply[:200] or '（模型回了空内容）', 'vision': vision})
+
+
 @app.route('/assistant_enable', methods=['POST'])
 @login_required
 def assistant_enable():

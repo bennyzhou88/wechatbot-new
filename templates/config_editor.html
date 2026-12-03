@@ -2110,10 +2110,10 @@ a:hover { color: var(--vl-accent) !important; }
                     const resp = await fetch('/list_models', {
                         method: 'POST',
                         headers: {'Content-Type': 'application/json'},
-                        body: JSON.stringify({base_url: baseUrl, api_key: keyEl ? keyEl.value.trim() : ''})
+                        body: JSON.stringify({base_url: baseUrl, api_key: keyEl ? keyEl.value.trim() : '', key_field: ids.key})
                     });
                     const data = await resp.json().catch(() => ({}));
-                    if (!resp.ok || !data.ok) { alert('获取失败：' + (data.error || ('HTTP ' + resp.status))); return; }
+                    if (!resp.ok || !data.ok) { alert('获取失败：' + (data.error || ('HTTP ' + resp.status)) + (data.url ? '\n（请求的地址：' + data.url + '）' : '')); return; }
                     if (!data.models || !data.models.length) { alert('接口没返回任何模型：' + data.url); return; }
                     const current = (document.getElementById(ids.final) || {}).value || select.value;
                     select.innerHTML = '';
@@ -2147,6 +2147,56 @@ a:hover { color: var(--vl-accent) !important; }
                 }
             }
             window.fetchModels = fetchModels;
+
+            // 测试模型：用页面上现填的地址、Key、模型名真的发一句话（识图区再附一张红色小图）
+            async function testModel(scope) {
+                const map = {
+                    chat:     {url: 'finalApiUrl',          key: 'DEEPSEEK_API_KEY',  select: 'modelSelect',          custom: 'customModel',          final: 'finalModel'},
+                    assistant:{url: 'finalAssistantApiUrl', key: 'ASSISTANT_API_KEY', select: 'assistantModelSelect', custom: 'customAssistantModel', final: 'finalAssistantModel'},
+                    image:    {url: 'finalImageApiUrl',     key: 'MOONSHOT_API_KEY',  select: 'imageModelSelect',     custom: 'customImageModel',     final: 'finalImageModel', vision: true},
+                    online:   {url: 'finalOnlineApiUrl',    key: 'ONLINE_API_KEY',    select: 'onlineModelSelect',    custom: 'customOnlineModel',    final: 'finalOnlineModel'}
+                };
+                const ids = map[scope];
+                if (!ids) { alert('未知的模型区：' + scope); return; }
+                const urlEl = document.getElementById(ids.url);
+                const keyEl = document.querySelector('[name="' + ids.key + '"]');
+                const sel = document.getElementById(ids.select);
+                const custom = document.getElementById(ids.custom);
+                const finalEl = document.getElementById(ids.final);
+                let model = sel && sel.value && sel.value !== 'other' ? sel.value : '';
+                if (!model && custom) model = custom.value.trim();
+                if (!model && finalEl) model = finalEl.value.trim();
+                const baseUrl = urlEl ? urlEl.value.trim() : '';
+                if (!baseUrl) { alert('请先选择或填写 API 地址'); return; }
+                if (!model || model === 'other') { alert('请先选择或填写模型名'); return; }
+
+                const btn = document.getElementById('testModel_' + scope);
+                const oldText = btn ? btn.textContent : '';
+                if (btn) { btn.disabled = true; btn.textContent = '测试中...'; }
+                try {
+                    const resp = await fetch('/test_model', {
+                        method: 'POST',
+                        headers: {'Content-Type': 'application/json'},
+                        body: JSON.stringify({base_url: baseUrl, api_key: keyEl ? keyEl.value.trim() : '',
+                                              key_field: ids.key, model: model, vision: !!ids.vision})
+                    });
+                    const data = await resp.json().catch(() => ({}));
+                    if (!resp.ok || !data.ok) {
+                        alert('❌ 测试失败（模型：' + model + '）\n' + (data.error || ('HTTP ' + resp.status))
+                              + (data.url ? '\n\n请求的地址：' + data.url : ''));
+                        return;
+                    }
+                    alert('✅ 模型能用（' + model + '，用时 ' + data.seconds + ' 秒）\n'
+                          + (data.vision ? '问它测试图片是什么颜色（应该是红色），它回答：' : '它回复：')
+                          + data.reply
+                          + '\n\n测试用的是页面上现填的内容，还没保存。确认没问题后停止机器人、保存配置，再启动。');
+                } catch (err) {
+                    alert('测试失败：' + err);
+                } finally {
+                    if (btn) { btn.disabled = false; btn.textContent = oldText; }
+                }
+            }
+            window.testModel = testModel;
 
             document.addEventListener('DOMContentLoaded', function () {
                 const form = document.getElementById('configForm');
@@ -4776,7 +4826,7 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
                         </select>
                         <input type="text" id="customModel" placeholder="请输入自定义模型名称" class="custom-input" value="{{ config.MODEL if config.MODEL not in popular_models else '' }}">
                         <input type="hidden" id="finalModel" name="MODEL" value="{{ config.MODEL }}">
-                        <button type="button" class="fetch-models-btn" id="fetchModels_chat" onclick="fetchModels('chat')" title="按上方 API 地址与 API Key 调用 /models 接口，把返回的模型填进左侧下拉框">获取可用模型</button><small style="margin-left:8px;">也可直接在输入框里手填自定义模型名。</small>
+                        <button type="button" class="fetch-models-btn" id="fetchModels_chat" onclick="fetchModels('chat')" title="按上方 API 地址与 API Key 调用 /models 接口，把返回的模型填进左侧下拉框">获取可用模型</button><button type="button" class="fetch-models-btn" id="testModel_chat" onclick="testModel('chat')" title="用上面填的地址、Key 和模型名真的发一句话，看模型能不能用" style="margin-left:6px;">测试模型</button><small style="margin-left:8px;">也可直接在输入框里手填自定义模型名。</small>
                     </div>
                     <div class="form-group">
                         <label>API Key:</label>
@@ -4835,7 +4885,7 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
                             </select>
                             <input type="text" id="customAssistantModel" placeholder="请输入自定义辅助模型名称" class="custom-input" value="{{ config.ASSISTANT_MODEL if config.ASSISTANT_MODEL not in assistant_popular_models else '' }}">
                             <input type="hidden" id="finalAssistantModel" name="ASSISTANT_MODEL" value="{{ config.ASSISTANT_MODEL }}">
-                        <button type="button" class="fetch-models-btn" id="fetchModels_assistant" onclick="fetchModels('assistant')" title="按上方 API 地址与 API Key 调用 /models 接口，把返回的模型填进左侧下拉框">获取可用模型</button><small style="margin-left:8px;">也可直接在输入框里手填自定义模型名。</small>
+                        <button type="button" class="fetch-models-btn" id="fetchModels_assistant" onclick="fetchModels('assistant')" title="按上方 API 地址与 API Key 调用 /models 接口，把返回的模型填进左侧下拉框">获取可用模型</button><button type="button" class="fetch-models-btn" id="testModel_assistant" onclick="testModel('assistant')" title="用上面填的地址、Key 和模型名真的发一句话，看模型能不能用" style="margin-left:6px;">测试模型</button><small style="margin-left:8px;">也可直接在输入框里手填自定义模型名。</small>
                         </div>
                         <div class="form-group">
                             <label>辅助模型API Key:</label>
@@ -4901,7 +4951,7 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
                         <select id="imageModelSelect" name="temp_IMAGE_MODEL"></select>
                         <input type="text" id="customImageModel" class="custom-input" placeholder="请输入自定义模型名称" {% if config.MOONSHOT_MODEL not in ['moonshot-v1-128k-vision-preview','moonshot-v1-32k-vision-preview','moonshot-v1-8k-vision-preview','gpt-4o','deepseek-flash'] %} value="{{ config.MOONSHOT_MODEL }}" style="display:block;" {% endif %}>
                         <input type="hidden" id="finalImageModel" name="MOONSHOT_MODEL" value="{{ config.MOONSHOT_MODEL }}">
-                        <button type="button" class="fetch-models-btn" id="fetchModels_image" onclick="fetchModels('image')" title="按上方 API 地址与 API Key 调用 /models 接口，把返回的模型填进左侧下拉框">获取可用模型</button><small style="margin-left:8px;">也可直接在输入框里手填自定义模型名。</small>
+                        <button type="button" class="fetch-models-btn" id="fetchModels_image" onclick="fetchModels('image')" title="按上方 API 地址与 API Key 调用 /models 接口，把返回的模型填进左侧下拉框">获取可用模型</button><button type="button" class="fetch-models-btn" id="testModel_image" onclick="testModel('image')" title="用上面填的地址、Key 和模型名真的发一句话，看模型能不能用" style="margin-left:6px;">测试模型</button><small style="margin-left:8px;">也可直接在输入框里手填自定义模型名。</small>
                     </div>
                     <div class="form-group">
                         <label>API Key:</label>
@@ -4941,7 +4991,7 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
                         <select id="onlineModelSelect" name="temp_ONLINE_MODEL"></select>
                         <input type="text" id="customOnlineModel" class="custom-input" placeholder="请输入自定义模型名称 (请使用带联网功能的模型)" {% if config.ONLINE_MODEL not in ['deepseek-r1-searching','net-gpt-4o-mini'] %} value="{{ config.ONLINE_MODEL }}" style="display:block;" {% endif %}>
                         <input type="hidden" id="finalOnlineModel" name="ONLINE_MODEL" value="{{ config.ONLINE_MODEL }}">
-                        <button type="button" class="fetch-models-btn" id="fetchModels_online" onclick="fetchModels('online')" title="按上方 API 地址与 API Key 调用 /models 接口，把返回的模型填进左侧下拉框">获取可用模型</button><small style="margin-left:8px;">也可直接在输入框里手填自定义模型名。</small>
+                        <button type="button" class="fetch-models-btn" id="fetchModels_online" onclick="fetchModels('online')" title="按上方 API 地址与 API Key 调用 /models 接口，把返回的模型填进左侧下拉框">获取可用模型</button><button type="button" class="fetch-models-btn" id="testModel_online" onclick="testModel('online')" title="用上面填的地址、Key 和模型名真的发一句话，看模型能不能用" style="margin-left:6px;">测试模型</button><small style="margin-left:8px;">也可直接在输入框里手填自定义模型名。</small>
                     </div>
                     <div class="form-group">
                         <label>联网API Key:</label>

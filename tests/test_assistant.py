@@ -900,6 +900,32 @@ def test_group_reply_when_no_staff_answers():
     assert m.sent == [('EWE群', '收到，我帮您看一下～', '张三')]       # @客户
 
 
+def test_group_reply_forwarded_to_duty_and_relayed_back_with_at(tmp_path):
+    from assistant.integration import parse_relay
+    clock = Clock()
+    m, gdesk, timers = _group_desk(clock, {'CUSTOMER_FORWARD_TARGET': '美杜莎Heidi',
+                                           'CUSTOMER_FORWARD_DUAL_TIME': False})
+    desk = CustomerDesk(m, clock=clock, sleeper=lambda s: None,
+                        state_path=str(tmp_path / 'state.json'), scheduler=_now_scheduler)
+    gdesk.on_replied = desk.forward_group
+    gdesk.ack_writer = lambda ctx, new: '在的，我看一下～'
+    gdesk.on_message('EWE群', '张三', '这个还有货吗')
+    clock.t += 31
+    assert timers[0][1]() == 'ai_reply'
+    assert m.sent[0] == ('EWE群', '在的，我看一下～', '张三')
+    who, note, at = m.sent[1]
+    assert who == '美杜莎Heidi' and at is None
+    assert note.startswith('【#1 群客户：张三｜群：EWE群】')
+    assert '张三：这个还有货吗' in note and '机器人已先回：在的，我看一下～' in note
+    # 同事引用转发回复 → 发回群里并 @ 张三
+    ticket, text = parse_relay(f'[引用<{note.splitlines()[0]}>消息]: 有的，今天发货')
+    ok, info = desk.relay(ticket, text)
+    assert ok and m.sent[-1] == ('EWE群', '有的，今天发货', '张三') and '@张三' in info
+    # 没设值班同事：不转
+    settings.configure(overrides={'CUSTOMER_FORWARD_TARGET': '', 'OWNER_NOTIFY_TARGET': ''})
+    assert desk.forward_group('EWE群', '李四', ['在吗'], clock.t) is False
+
+
 def test_group_ai_failure_uses_fallback_message():
     clock = Clock()
     m, desk, timers = _group_desk(clock)
