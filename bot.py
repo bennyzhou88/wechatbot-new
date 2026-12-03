@@ -605,6 +605,25 @@ emoji_timer_lock = threading.Lock()
 # 全局变量，控制消息发送状态
 can_send_messages = True
 is_sending_message = False
+# 发送排队：is_sending_message 的「看一眼再置位」放在条件变量里做，两条线程不会同时认为轮到自己；
+# 发完 notify，下一条立刻接上，不用每 0.3/0.5 秒轮询
+_send_cond = threading.Condition()
+
+
+def _acquire_send_flag(timeout):
+    """等前一条发完再占用发送标志。超时也照样占用（和以前一样，避免卡死）。返回是否超时。"""
+    global is_sending_message
+    with _send_cond:
+        ok = _send_cond.wait_for(lambda: not is_sending_message, timeout=timeout)
+        is_sending_message = True
+        return not ok
+
+
+def _release_send_flag():
+    global is_sending_message
+    with _send_cond:
+        is_sending_message = False
+        _send_cond.notify_all()
 
 # 用于拍一拍功能的全局变量
 user_last_msg = {}  # {user_id: msg对象} 存储每个用户最后发送的消息对象
@@ -2642,7 +2661,12 @@ def check_inactive_users():
                 last_time = user_data.get('last_message_time', 0)
                 wait_s = assistant_integration.wait_seconds(username, QUEUE_WAITING_TIME,
                                                              user_data.get('messages'))
-                if current_time - last_time > wait_s and can_send_messages and not is_sending_message: 
+                if current_time - last_time <= wait_s:
+                    continue
+                # 助理处理的人（客户/领导/同事）在后台线程里处理，不用等别的消息发完；
+                # 真正发消息时仍由 _assistant_sending_guard 一条一条排队
+                if (can_send_messages and not is_sending_message) or \
+                        assistant_integration.takes_batch(username):
                     inactive_users.append(username)
 
         for username in inactive_users:
@@ -2759,18 +2783,11 @@ def send_reply(user_id, sender_name, username, original_merged_message, reply, i
         logger.warning(f"尝试向 {user_id} 发送空回复。")
         return
 
-    # --- 如果正在发送，等待 ---
-    wait_start_time = time.time()
-    MAX_WAIT_SENDING = 15.0  # 最大等待时间（秒）
-    while is_sending_message:
-        if time.time() - wait_start_time > MAX_WAIT_SENDING:
-            logger.warning(f"等待 is_sending_message 标志超时，准备向 {user_id} 发送回复，继续执行。")
-            break  # 避免无限等待
-        logger.debug(f"等待向 {user_id} 发送回复，另一个发送正在进行中。")
-        time.sleep(0.5)  # 短暂等待
+    # --- 如果正在发送，等待（最多 15 秒）---
+    if _acquire_send_flag(15.0):
+        logger.warning(f"等待 is_sending_message 标志超时，准备向 {user_id} 发送回复，继续执行。")
 
     try:
-        is_sending_message = True  # <<< 在发送前设置标志
         logger.info(f"准备向 {sender_name} (用户ID: {user_id}) 发送消息")
 
         # --- 表情包发送逻辑 ---
@@ -2793,8 +2810,7 @@ def send_reply(user_id, sender_name, username, original_merged_message, reply, i
 
         if not parts:
             logger.warning(f"回复消息在分割/清理后为空，无法发送给 {user_id}。")
-            is_sending_message = False
-            return
+            return  # finally 里释放发送标志
 
         # --- 构建消息队列（文本+表情+拍一拍随机插入）---
         message_actions = []
@@ -2933,7 +2949,7 @@ def send_reply(user_id, sender_name, username, original_merged_message, reply, i
     except Exception as e:
         logger.error(f"向 {user_id} 发送回复失败: {str(e)}", exc_info=True)
     finally:
-        is_sending_message = False
+        _release_send_flag()
 
 def split_message_with_context(text):
     """
@@ -4901,15 +4917,11 @@ def initialize_all_user_timers():
 @contextlib.contextmanager
 def _assistant_sending_guard():
     """助理发消息时和 bot 自己的 send_reply 互斥（共用 is_sending_message 标志）。"""
-    global is_sending_message
-    start = time.time()
-    while is_sending_message and time.time() - start < 30:
-        time.sleep(0.3)
-    is_sending_message = True
+    _acquire_send_flag(30.0)
     try:
         yield
     finally:
-        is_sending_message = False
+        _release_send_flag()
 
 
 def _assistant_llm_factory():

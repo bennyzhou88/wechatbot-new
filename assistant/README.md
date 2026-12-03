@@ -34,7 +34,7 @@
 - 新好友：发一次 `CUSTOMER_GREETING`。
 - 客户来消息：等客户停止输入 `CUSTOMER_MERGE_WAIT_SECONDS`（默认 10 秒）后，把这期间的几段合成一批处理；
   `CUSTOMER_ACK_COOLDOWN_MINUTES`（默认 30 分钟）内只回一次应答语。
-- 回复前随机等 `REPLY_DELAY_MIN_SECONDS`~`REPLY_DELAY_MAX_SECONDS` 秒，再按字数加一点打字时间（最多 +8 秒）。
+- 同事的答复转给客户前随机停 `RELAY_DELAY_MIN_SECONDS`~`RELAY_DELAY_MAX_SECONDS` 秒（默认 1~3）。
 - 每批客户消息都转给 `CUSTOMER_FORWARD_TARGET`，格式：
 
   ```

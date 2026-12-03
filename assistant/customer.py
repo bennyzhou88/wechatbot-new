@@ -180,7 +180,7 @@ class CustomerDesk:
     # ------------------------------------------------------------ 主流程
     def _send(self, who, text, delay=True):
         if delay:
-            humanize.sleep_before_reply(text, sleeper=self.sleeper)
+            self.sleeper(humanize.relay_delay())   # 只有 relay 用：同事的答复转给客户
         self.record_bot_send(who, text)
         return self.m.send_text(who, text)
 

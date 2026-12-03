@@ -162,7 +162,11 @@ DEFAULTS = {
     'WORKBUDDY_HOME': '',
 
     # ---- 回复节奏 ----
-    # 同事答复转给客户前随机等多久（秒），模拟真人（客户应答的时间见 CUSTOMER_ACK_DELAY_*）
+    # 同事答复转给客户前随机等多久（秒）。同事是真人，本来就花了时间打字，只停一下（v2026.12.4.1）。
+    # 换了新键名：旧的 REPLY_DELAY_*（3~10 秒 + 打字时间）配置页已写进各人的 config.py，不再使用
+    'RELAY_DELAY_MIN_SECONDS': 1,
+    'RELAY_DELAY_MAX_SECONDS': 3,
+    # 旧键（已不用，留着免得旧代码/测试读不到）
     'REPLY_DELAY_MIN_SECONDS': 3,
     'REPLY_DELAY_MAX_SECONDS': 10,
 

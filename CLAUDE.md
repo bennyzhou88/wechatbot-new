@@ -162,6 +162,12 @@
 - **定时任务（v2026.12.3.21 用户要求）**：`assistant/schedule.py` 的 `ScheduleDesk`。只给工作同事用（`_run_batch` WORKER 分支里、交给专家之前；开头点名专家的不走定时）。`looks_like_schedule` 先用关键词过滤（含「提醒」，或时间词 + 给/在…发），再用 Chat 模型按 `PARSE_PROMPT` 解析成 JSON（模型说不是定时就照常交给专家）。提醒自己：直接定、到点只发内容（用户选格式 C）；发给别人/群：`make_db_resolver` 在微信库里模糊找（名字含这几个字、不分大小写，v2026.12.4.0 用户要求；多个就列出来回数字选，`_choosing`），，先回确认，「确认/取消」（有待确认时 `wait_seconds` 只等 RELAY_WAIT）。存 `workspace/schedules.json`（配置页 `/schedules` 也读写，所以每次用前比 mtime 重读）。`tick` 每 10 秒；晚 `SCHEDULE_LATE_GRACE_MINUTES`（30）分钟内照发，再晚标 missed 通知设的人，可「补发 N」；发送失败也通知。时间不限（用户要求）。⏳ 没用真模型测过解析（开发机的 space-bunny-free 不可用），没实机测。
 - 待定：用户提到"把表格上传到下单平台"需要浏览器操作，平台和流程还没确定。
 
+## 性能（2026-12-04 用户要求，v2026.12.4.1）
+- 实测 CodeBuddy 只回一个字也要 7～8 秒（偶尔 29 秒），是它自己的启动+模型，代码改不了。同事消息默认合并等 20 秒（配置页每人可改）。
+- `check_inactive_users` 以前在任何消息发送中（`is_sending_message`）都不分派；现在 `integration.takes_batch(who)` 为真（助理处理的角色）就不等，助理本来就在后台线程里处理，发送仍排队。
+- 发送标志改用 `bot._send_cond` 条件变量（`_acquire_send_flag` / `_release_send_flag`），send_reply 和 `_assistant_sending_guard` 共用，原子、发完立刻唤醒下一条。
+- 同事答复转给客户（`CustomerDesk._send`，只有 relay 用 delay=True）改成 `humanize.relay_delay()`：`RELAY_DELAY_MIN/MAX_SECONDS`（1/3），不加打字时间。旧 `REPLY_DELAY_*` 已写进各人 config.py，所以换新键名。
+
 ## 实机状态
 - ✅ 用户已在真实微信上测试通过客服前台：应答、转发给同事、「#编号」转回客户。
 - ✅ 「值班同事」配置页：用户在 Windows 上用过（值班同事设为美杜莎Heidi）。

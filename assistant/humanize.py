@@ -37,3 +37,11 @@ def sleep_before_reply(text='', sleeper=time.sleep):
     d = reply_delay(text)
     sleeper(d)
     return d
+
+
+def relay_delay(rng=random):
+    """同事的答复转给客户前等多久：同事是真人、已经花时间打过字，只随机停一下
+    （RELAY_DELAY_MIN/MAX_SECONDS，默认 1~3 秒），不再加打字时间。"""
+    lo = max(0.0, settings.get_float('RELAY_DELAY_MIN_SECONDS'))
+    hi = max(lo, settings.get_float('RELAY_DELAY_MAX_SECONDS'))
+    return rng.uniform(lo, hi)

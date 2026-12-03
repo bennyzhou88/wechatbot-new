@@ -718,12 +718,24 @@ def _worker_attachment(msg, who, content):
     return f'[发来{label} {os.path.basename(dst)}]'
 
 
+_ASSISTANT_ROLES = (roles.CUSTOMER, roles.LEADER, RELAYER, roles.WORKER)
+
+
+def takes_batch(who):
+    """这个人的消息是否由助理处理。是的话 bot 不用等别的消息发完就能分派：
+    助理在后台线程里处理，真正发消息时仍然一条一条排队。"""
+    try:
+        return enabled() and role_of(who) in _ASSISTANT_ROLES
+    except Exception:
+        return False
+
+
 def handle_batch(who, messages):
     """处理合并后的一批消息。返回 True 表示助理已处理，bot 不要再走原逻辑。"""
     if not enabled():
         return False
     r = role_of(who)
-    if r not in (roles.CUSTOMER, roles.LEADER, RELAYER, roles.WORKER):
+    if r not in _ASSISTANT_ROLES:
         return False
     # 放到独立线程：智能体一次任务可能要几十秒，客服应答也有随机延迟，
     # 不能卡住 bot 处理其他人消息的那个线程

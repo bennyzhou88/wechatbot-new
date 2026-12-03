@@ -91,6 +91,32 @@ def test_reply_delay_bounds():
         assert 3 <= d <= 10 + 8      # 思考 3~10 秒 + 打字最多 8 秒
 
 
+def test_relay_delay_short(tmp_path):
+    """同事的答复转给客户：只停 1~3 秒，不加打字时间（旧 config 里的 REPLY_DELAY_* 不再影响）。"""
+    from assistant import humanize
+    import random
+    rng = random.Random(2)
+    assert all(1 <= humanize.relay_delay(rng=rng) <= 3 for _ in range(50))
+    slept = []
+    m = FakeMessenger()
+    desk = CustomerDesk(m, clock=lambda: 1000.0, sleeper=slept.append,
+                        state_path=str(tmp_path / 'state.json'), scheduler=_now_scheduler)
+    desk._send('客户A', 'x' * 300)
+    assert len(slept) == 1 and 1 <= slept[0] <= 3
+
+
+def test_takes_batch_only_assistant_roles(monkeypatch):
+    """助理处理的人到点就分派，不等别的消息发完；其它人照旧。"""
+    from assistant import integration
+    monkeypatch.setattr(integration, 'role_of', lambda who: {'王总': roles.LEADER}.get(who, roles.OTHER))
+    on = [True]
+    monkeypatch.setattr(integration, 'enabled', lambda: on[0])
+    assert integration.takes_batch('王总')
+    assert not integration.takes_batch('路人')
+    on[0] = False
+    assert not integration.takes_batch('王总')
+
+
 # ------------------------------------------------------------------ 客服前台
 def _desk(tmp_path, clock):
     m = FakeMessenger()
