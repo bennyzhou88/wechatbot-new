@@ -789,10 +789,16 @@ def test_colleague_tasks_go_to_workbuddy_expert_with_memory(tmp_path, monkeypatc
     assert args[args.index('--resume') + 1] == sid and '订单.pdf' not in prompt
     # 新任务：开新对话
     m.sent.clear()
-    desk.handle('小李', ['新任务'])
+    desk.handle('小李', ['跟单文员，新任务'])          # 点名 + 新任务：还找它，对话从头开始
     assert '开始新的对话' in m.sent[-1][2]
     desk.handle('小李', ['再看看'])
-    assert '--session-id' in calls[-1][0]
+    assert '--session-id' in calls[-1][0] and calls[-1][0][calls[-1][0].index('--agent') + 1] == 'order-clerk'
+    # 只说「换个话题」：不再找跟单文员，回到默认专家
+    desk.handle('小李', ['[2026-12-03 Thursday 23:26:55] 换个话题'])
+    assert m.sent[-1][2].startswith('好的，换个新话题。接下来交给') and '跟单文员' not in m.sent[-1][2]
+    desk.handle('小李', ['再看看'])
+    assert calls[-1][0][calls[-1][0].index('--agent') + 1] == 'office-meeting-minutes-advisor'
+    desk.handle('小李', ['跟单文员：看下单子'])
     # 专家列表
     desk.handle('小李', ['专家列表'])
     assert '跟单文员（跟单文员）（现在找的是它）' not in m.sent[-1][2] and '现在找的是它' in m.sent[-1][2]

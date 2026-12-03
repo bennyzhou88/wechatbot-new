@@ -26,6 +26,7 @@ from .customer import strip_timestamp
 log = logging.getLogger('assistant.colleague')
 
 _RESET_WORDS = ('新任务', '重新开始', '新对话', '换个话题')
+_EXIT_WORDS = ('退出', '退出专家', '不找专家了', '用默认')
 _LIST_WORDS = ('专家列表', '有哪些专家', '有什么专家', '专家')
 _MAX_CHUNK = 1800
 # 附在每条任务后面：答复会原样发到微信，要像同事在微信上聊天，不能露出是机器人（2026-12-03 用户要求）
@@ -123,7 +124,7 @@ class ColleagueDesk:
         lines = ['可以找这些专家：']
         for e in experts:
             lines.append(f"- {X.label(e)}" + ('（现在找的是它）' if cur and cur['agent'] == e['agent'] else ''))
-        lines.append('开头写「找xx：」就交给它，例如「找跟单文员：把今天的订单整理一下」。说「新任务」开始新的对话。')
+        lines.append('开头写「找xx：」就交给它，例如「找跟单文员：把今天的订单整理一下」。说「换个话题」或「退出」就不找这位专家了，回到默认。')
         return '\n'.join(lines)
 
     # ------------------------------------------------------------ 处理
@@ -141,6 +142,16 @@ class ColleagueDesk:
         if text in _LIST_WORDS:
             self.m.send_text(who, self._list_text(who))
             return
+        if text in _RESET_WORDS or text in _EXIT_WORDS:
+            # 只说「换个话题」「退出专家」：不再找之前点名的专家，回到默认，所有对话从头开始
+            # （2026-12-03 用户：没选默认专家，说「换个话题」却还是跟单文员）
+            with self._lock:
+                p['expert'] = ''
+                p['sessions'] = {}
+                self._save()
+            d = self._current_expert(who)
+            self.m.send_text(who, '好的，换个新话题。' + (f'接下来交给{d["name"]}。' if d else ''))
+            return
         expert, rest = self._pick(text)
         if expert:
             with self._lock:
@@ -150,7 +161,7 @@ class ColleagueDesk:
             expert = self._current_expert(who)
         key = expert['agent'] if expert else '_default'
         name = expert['name'] if expert else 'WorkBuddy'
-        if rest in _RESET_WORDS or text in _RESET_WORDS:
+        if expert and rest in _RESET_WORDS:      # 「跟单文员，新任务」：还找它，只是对话从头开始
             with self._lock:
                 p['sessions'].pop(key, None)
                 self._save()
