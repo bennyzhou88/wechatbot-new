@@ -585,7 +585,7 @@ def _run_batch(who, r, messages):
             _S.m.send_text(who, '收到，这个我这边处理出了点问题，稍后人工跟进一下。')
             target = settings.get('OWNER_NOTIFY_TARGET')
             if target:
-                _S.m.send_text(target, f'【助理出错】领导 {who} 的任务没处理成功：{e}')
+                _S.m.send_text(target, f'领导{who}的任务没处理成功：{e}')
 
 
 def _do_relays(who, relays):
@@ -596,9 +596,11 @@ def _do_relays(who, relays):
         except Exception as e:
             ok, note = False, f'转给 #{ticket} 出错：{e}'
         log.info('[助理] 转发答复 #%s：%s', ticket, note)
-        results.append(note)
-    # 成功的只回一句简短回执；有失败的一定要说清楚
-    _S.m.send_text(who, '\n'.join(results))
+        if not ok:
+            results.append(note)
+    # 成功的不回执（用户 2026-12-03 要求，少发程序味的消息，结果看日志）；失败的一定要告诉同事
+    if results:
+        _S.m.send_text(who, '\n'.join(results))
 
 
 def _on_new_chat(username, nickname, brand_new):

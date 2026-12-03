@@ -200,7 +200,7 @@ def test_forward_includes_5_days_and_real_media(tmp_path):
     assert '思悦：[图片 ①，见下方]' in note and '思悦：[表情 ②，见下方]' in note
     assert '[链接] 新款沙发 https://example.com/a' in note
     assert '[文件 报价.xlsx，微信里还没下载' in note
-    assert note.endswith('（引用这条消息回复，我会转给思悦）') and '回复「#' not in note
+    assert '引用这条消息' not in note and '回复「#' not in note
     assert [x[1:] for x in m.sent[1:]] == [('file', 'C:/media/4.jpg'), ('file', 'C:/media/7.jpg')]
 
     # 客户接着发：只转新的，不再附历史，自己说的话也不转
@@ -520,7 +520,7 @@ def test_integration_end_to_end(tmp_path, monkeypatch):
     assert '新客户' in user_names and integration.role_of('新客户') == roles.CUSTOMER
     assert wx.sent[0][0] == '新客户' and '很高兴认识您' in wx.sent[0][1]
     assert wx.sent[1][0] == '王总' and wx.sent[1][1].startswith('【#1 新好友：新客户】')
-    assert '（引用这条消息回复，我会转给新客户）' in wx.sent[1][1] and '回复「#1' not in wx.sent[1][1]
+    assert '引用这条消息' not in wx.sent[1][1] and '回复「#1' not in wx.sent[1][1]
     assert integration.wait_seconds('新客户', 7) == 10
 
     # 同事的答复：只等 3 秒，转给客户，并回执
@@ -532,7 +532,7 @@ def test_integration_end_to_end(tmp_path, monkeypatch):
                                             '把今天的订单整理一下']) is True
     _join_new_threads(before)
     assert wx.sent[0] == ('新客户', '有货的，198一件')
-    assert wx.sent[1] == ('王总', '已转给 新客户（#1）')
+    assert ('王总', '已转给 新客户（#1）') not in wx.sent        # 成功不回执
     # 剩下的那条交给智能体
     assert ('王总', '收到，马上整理。') in wx.sent
     assert llm.calls[0]['messages'][-1]['content'] == '把今天的订单整理一下'
@@ -563,7 +563,7 @@ def test_forward_target_not_leader_only_relays(tmp_path, monkeypatch):
     before = set(threading.enumerate())
     integration.handle_batch('客服主管', ['#1 您好，已安排', '今天中午吃啥'])
     _join_new_threads(before)
-    assert wx.sent == [('客户B', '您好，已安排'), ('客服主管', '已转给 客户B（#1）')]
+    assert wx.sent == [('客户B', '您好，已安排')]                  # 成功不回执
     integration._S = None
 
 

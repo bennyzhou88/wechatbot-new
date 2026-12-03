@@ -360,8 +360,7 @@ class CustomerDesk:
                 self._save()
 
         note = f"【#{tid} {kind}：{who}】\n{body}"
-        if first:
-            note += f"\n（引用这条消息回复，我会转给{who}）"
+        # 不写「引用这条消息回复，我会转给…」（用户 2026-12-03 要求），引用回复功能照旧
         ok = self.m.send_text(target, note)
         if ok is False:
             log.warning('[助理] 客户 %s 的消息转给值班同事 %s 失败', who, target)

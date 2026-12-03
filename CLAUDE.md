@@ -87,7 +87,7 @@
 - v2026.12.3.1：wechatauto 的 `at_member` 选中成员后 `input_text` 会 Ctrl+A+Delete 把 @ 清掉（实机发出的消息没有 @），`wxbot.WeChat._send_at` 自己做：打「@」→ OCR 成员弹层点人 → 直接 Ctrl+V 正文 → `click_send`（`_pending_text=None` 跳过比对）；找不到人抛 RuntimeError，`BotMessenger` 退回文字「@名字」。⏳ 未实机测。
 - v2026.12.3.1：群里机器人代答后 `GroupDesk.on_replied = CustomerDesk.forward_group` 转给值班同事，编号登记为「群名\x1f客户名」（`customer.GROUP_SEP`），`relay` 遇到这种编号就发回群里并 @ 客户。AI 判「不回复」或员工已回的不转。
 - v2026.12.3.2（用户要求）：图片/表情/文件先过 `assistant/media_reader.py`：图片 `msg.download()`、表情 `wxbot._download_emoji`（CDN），识图用 MOONSHOT_*（`CUSTOMER_MEDIA_VISION`，超时 12 秒），后台线程做完再交给 `GroupDesk.on_message(lag=)` / `CustomerDesk.schedule_ack(lag=)`；内容写成「[表情：意思]」「[图片：内容]」，提示词按意思回。快递单图片「[快递单图片]」、PDF「[PDF文件 名]」→ `receipt_text()` 只回 `CUSTOMER_RECEIPT_REPLY`（收到，谢谢），不问 AI。⏳ 未实机测识图。
-- 用户怕被微信认出外挂：群转发不写「机器人已先回」「引用这条消息回复…」（功能保留）。其它可能暴露的地方要**先列出来跟用户确认**再删。
+- 用户怕被微信认出外挂：群转发不写「机器人已先回」「引用这条消息回复…」（功能保留）。其它可能暴露的地方要**先列出来跟用户确认**再删。v2026.12.3.3 用户确认删了：私聊转发的引用提示、转发成功回执（失败仍提示）、「【助理出错】」字样；**保留**转发里的双时区时间和【#编号】抬头。
 - ⚠️ 机器人看到的名字是**备注优先**（nickname_map）：开发机上「悉尼:喵喵生活管家」机器人看到的是「Heidi 2」。
 - v2026.12.2.15：配置页从微信选人：`/wechat_people?q=`（search_contact）和 `?groups=1`（前缀匹配群的成员，`wechat_accounts.prefix_group_members`），按 WECHAT_ACCOUNT 打开那个号的库，缓存 10 分钟；`GROUP_STAFF_ACTIVE_MINUTES` 配置页可改。
 - v2026.12.2.13：勾选项 `GROUP_WECOM_AS_STAFF`（默认关）：发送人 `sender_wxid` 以 `@openim` 结尾（企业微信账号）就算员工；`GroupDesk.on_message(..., sender_id=)`。
