@@ -568,14 +568,61 @@ def _workbuddy_state(cfg):
             exe = shutil.which('codebuddy.cmd') or shutil.which('codebuddy') or ''
     except Exception:
         exe = ''
+    per_models = cfg.get('WORKBUDDY_EXPERT_MODELS')
+    per_efforts = cfg.get('WORKBUDDY_EXPERT_EFFORTS')
     return {'enable': cfg.get('WORKBUDDY_ENABLE') is True,
             'experts': [dict(e, checked=e['agent'] in chosen) for e in experts],
+            'model': str(cfg.get('WORKBUDDY_MODEL') or ''),
+            'effort': str(cfg.get('WORKBUDDY_EFFORT') or ''),
+            'models': dict(per_models) if isinstance(per_models, dict) else {},
+            'efforts': dict(per_efforts) if isinstance(per_efforts, dict) else {},
+            'model_options': _codebuddy_models(exe),
+            'effort_options': list(_WB_EFFORTS),
             'default': cfg.get('WORKBUDDY_DEFAULT_EXPERT') or '',
             'colleagues': [n for n in (cfg.get('WORK_COLLEAGUE_LIST') or []) if isinstance(n, str)],
             'wait_default': _wait_num(cfg.get('COLLEAGUE_MERGE_WAIT_SECONDS'), 20),
             'waits': {k: _wait_num(v, 20) for k, v in (cfg.get('WORK_COLLEAGUE_WAIT') or {}).items()
                       if isinstance(k, str)} if isinstance(cfg.get('WORK_COLLEAGUE_WAIT'), dict) else {},
             'codebuddy': exe}
+
+
+_WB_EFFORTS = ('minimal', 'low', 'medium', 'high', 'xhigh', 'max')
+_wb_models_cache = {}
+
+
+def _codebuddy_models(exe):
+    """codebuddy --help 里 --model 列出的可选模型（按命令缓存；读不到返回空列表，页面上只能选默认）。"""
+    if not exe:
+        return []
+    if exe in _wb_models_cache:
+        return _wb_models_cache[exe]
+    models = []
+    try:
+        import subprocess
+        env = dict(os.environ, CODEBUDDY_SKIP_GIT_BASH_CHECK='1')
+        p = subprocess.run([exe, '--help'], capture_output=True, timeout=20, env=env,
+                           creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        text = (p.stdout or b'').decode('utf-8', 'replace')
+        m = re.search(r'Currently supported:\s*\(([^)]*)\)', text.replace('\n', ' '))
+        if m:
+            models = [x.strip() for x in m.group(1).split(',') if x.strip()]
+    except Exception as e:
+        app.logger.warning(f"读取 codebuddy 模型列表失败: {e}")
+    if models:
+        _wb_models_cache[exe] = models
+    return models
+
+
+def _clean_choice_map(raw, allowed, keys):
+    """{专家: 值}：只留还在列表里的专家、合法的值，空值不存（= 跟通用设置）。"""
+    if not isinstance(raw, dict):
+        return {}
+    out = {}
+    for k, v in raw.items():
+        v = str(v or '').strip()
+        if k in keys and v and (allowed is None or v in allowed):
+            out[k] = v
+    return out
 
 
 def _wait_num(v, fallback):
@@ -612,6 +659,19 @@ def workbuddy_experts():
             dflt = values.get('COLLEAGUE_MERGE_WAIT_SECONDS', _wait_num(cfg.get('COLLEAGUE_MERGE_WAIT_SECONDS'), 20))
             values['WORK_COLLEAGUE_WAIT'] = {n: _wait_num(s, dflt) for n, s in data['waits'].items()
                                              if n in names and _wait_num(s, dflt) != dflt}
+        # 模型 / 思考深度：通用一组 + 每个专家单独一组（空 = 跟通用）
+        model_ok = lambda v: bool(re.fullmatch(r'[\w.\-:/]{1,80}', v))  # noqa: E731
+        if 'model' in data:
+            v = str(data.get('model') or '').strip()
+            values['WORKBUDDY_MODEL'] = v if model_ok(v) else ''
+        if 'effort' in data:
+            v = str(data.get('effort') or '').strip()
+            values['WORKBUDDY_EFFORT'] = v if v in _WB_EFFORTS else ''
+        if isinstance(data.get('models'), dict):
+            values['WORKBUDDY_EXPERT_MODELS'] = {
+                k: v for k, v in _clean_choice_map(data['models'], None, known).items() if model_ok(v)}
+        if isinstance(data.get('efforts'), dict):
+            values['WORKBUDDY_EXPERT_EFFORTS'] = _clean_choice_map(data['efforts'], _WB_EFFORTS, known)
         if any(k not in cfg for k in values):
             validate_config()   # 老 config.py 先补上缺的键
         update_config(values)
@@ -636,6 +696,15 @@ def workbuddy_expert_test():
         return jsonify({'error': '找不到 codebuddy 命令。请先安装：npm install -g @tencent-ai/codebuddy-code，再运行一次 codebuddy 登录'}), 400
     args = [st['codebuddy'], '-p', '--plugin-dir', exp['path'], '--agent', exp['agent'],
             '--tools', '', '--max-turns', '1']
+    # 用这个专家选好的模型 / 思考深度，测试时就能看出快慢
+    from assistant.workbuddy import model_effort
+    model, effort = model_effort(exp, cfg={'WORKBUDDY_MODEL': st['model'], 'WORKBUDDY_EFFORT': st['effort'],
+                                           'WORKBUDDY_EXPERT_MODELS': st['models'],
+                                           'WORKBUDDY_EXPERT_EFFORTS': st['efforts']})
+    if model:
+        args += ['--model', model]
+    if effort:
+        args += ['--effort', effort]
     env = dict(os.environ, CODEBUDDY_SKIP_GIT_BASH_CHECK='1')
     t0 = time.time()
     try:
@@ -651,7 +720,8 @@ def workbuddy_expert_test():
         if 'Authentication required' in hint or '/login' in hint:
             hint = 'codebuddy 没有登录。请在这台电脑上打开命令行运行一次 codebuddy，用 /login 登录'
         return jsonify({'error': hint or f'退出码 {p.returncode}'}), 500
-    return jsonify({'reply': out[-600:], 'seconds': round(time.time() - t0, 1)})
+    return jsonify({'reply': out[-600:], 'seconds': round(time.time() - t0, 1),
+                    'model': model, 'effort': effort})
 
 
 # ---------------------------------------------------------------- 定时任务（提醒 / 定时发消息）

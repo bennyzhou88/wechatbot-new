@@ -2439,8 +2439,48 @@ a:hover { color: #06ad56 !important; }
                     save();
                 });
 
+                // 模型 / 思考深度下拉框。inherit：专家行的第一项是「跟通用」，通用行的第一项是「WorkBuddy 默认」
+                const EFFORT_LABEL = { minimal: '最浅', low: '浅', medium: '中等', high: '深', xhigh: '很深', max: '最深' };
+                function fillSelect(sel, options, value, firstText, labelOf) {
+                    sel.innerHTML = '';
+                    const add = (v, t) => { const o = document.createElement('option'); o.value = v; o.textContent = t; sel.appendChild(o); };
+                    add('', firstText);
+                    const opts = options.slice();
+                    if (value && !opts.includes(value)) opts.push(value);   // 列表里没有的旧值也显示出来
+                    opts.forEach(v => add(v, labelOf ? labelOf(v) : v));
+                    sel.value = value || '';
+                }
+                const effortText = v => (EFFORT_LABEL[v] ? EFFORT_LABEL[v] + '（' + v + '）' : v);
+                const gModel = document.getElementById('wbModel');
+                const gEffort = document.getElementById('wbEffort');
+                gModel.addEventListener('change', () => { st.model = gModel.value; save(); });
+                gEffort.addEventListener('change', () => { st.effort = gEffort.value; save(); });
+                function pickers(e) {
+                    const box = document.createElement('span');
+                    box.style.cssText = 'display:flex;align-items:center;gap:6px;white-space:nowrap;font-size:13px';
+                    const m = document.createElement('select');
+                    m.title = '这个专家用哪个模型';
+                    fillSelect(m, st.model_options || [], (st.models || {})[e.agent] || '', '模型跟通用');
+                    m.addEventListener('change', () => {
+                        st.models = Object.assign({}, st.models || {}, { [e.agent]: m.value });
+                        save();
+                    });
+                    const f = document.createElement('select');
+                    f.title = '这个专家想得多深';
+                    fillSelect(f, st.effort_options || [], (st.efforts || {})[e.agent] || '', '思考跟通用', effortText);
+                    f.addEventListener('change', () => {
+                        st.efforts = Object.assign({}, st.efforts || {}, { [e.agent]: f.value });
+                        save();
+                    });
+                    m.disabled = f.disabled = !e.usable;
+                    box.append(m, f);
+                    return box;
+                }
+
                 function render() {
                     enable.checked = !!st.enable;
+                    fillSelect(gModel, st.model_options || [], st.model || '', 'WorkBuddy 默认');
+                    fillSelect(gEffort, st.effort_options || [], st.effort || '', 'WorkBuddy 默认', effortText);
                     waitDefault.value = st.wait_default || 20;
                     exeBox.textContent = st.codebuddy ? ('codebuddy：' + st.codebuddy)
                         : '这台电脑上找不到 codebuddy 命令（需要先安装并登录）';
@@ -2485,7 +2525,10 @@ a:hover { color: #06ad56 !important; }
                         test.textContent = '测试';
                         test.disabled = !e.usable;
                         test.addEventListener('click', () => testExpert(e, test));
+                        row.style.flexWrap = 'wrap';
+                        label.style.flex = '1 1 240px';   // 名字占第一行，下拉框和按钮放第二行
                         row.appendChild(label);
+                        row.appendChild(pickers(e));
                         row.appendChild(def);
                         row.appendChild(test);
                         list.appendChild(row);
@@ -2531,7 +2574,9 @@ a:hover { color: #06ad56 !important; }
                             method: 'POST', headers: { 'Content-Type': 'application/json' },
                             body: JSON.stringify({ enable: enable.checked, experts, default: st.default,
                                                    colleagues: st.colleagues || [],
-                                                   wait_default: st.wait_default || 20, waits: st.waits || {} })
+                                                   wait_default: st.wait_default || 20, waits: st.waits || {},
+                                                   model: st.model || '', effort: st.effort || '',
+                                                   models: st.models || {}, efforts: st.efforts || {} })
                         });
                         const data = await res.json();
                         if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
@@ -2555,7 +2600,8 @@ a:hover { color: #06ad56 !important; }
                         });
                         const data = await res.json();
                         if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
-                        say('「' + e.name + '」回答（' + data.seconds + ' 秒）：' + data.reply);
+                        const used = [data.model || '默认模型', data.effort ? '思考' + effortText(data.effort) : '默认思考'].join('，');
+                        say('「' + e.name + '」回答（' + data.seconds + ' 秒，' + used + '）：' + data.reply);
                     } catch (err) {
                         say('「' + e.name + '」测试失败：' + err.message, true);
                     } finally {
@@ -4953,9 +4999,15 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
                         <div class="duty-row">
                             <button type="button" id="wbRefresh">刷新专家列表</button>
                         </div>
+                        <div class="group-chip" style="margin-top:8px;flex-wrap:wrap">
+                            <span style="flex:1 1 260px"><b>通用设置</b>（下面选「跟通用」的专家，和不找专家时都用这个）</span>
+                            <label style="display:flex;align-items:center;gap:6px;white-space:nowrap;font-size:13px">模型 <select id="wbModel" style="min-width:150px"></select></label>
+                            <label style="display:flex;align-items:center;gap:6px;white-space:nowrap;font-size:13px">思考 <select id="wbEffort" style="min-width:150px"></select></label>
+                        </div>
                         <div id="wbList" style="margin-top:8px"></div>
                         <div id="wbStatus" class="duty-status" aria-live="polite"></div>
-                        <small>「测试」会让这个专家用一句话介绍自己（不让它碰任何文件），用来确认这台电脑上 codebuddy 已登录、专家能用。会用掉一点 WorkBuddy 额度。</small>
+                        <small>每个专家可以单独选<b>模型</b>和<b>思考深度</b>，改完立即生效。思考越深，复杂任务做得越细，但越慢；简单的活（回句话、填个表）选「浅」更快。<br>
+                        「测试」会让这个专家用一句话介绍自己（不让它碰任何文件、用它选好的模型和思考深度），用来确认这台电脑上 codebuddy 已登录、专家能用，也能看出快慢。会用掉一点 WorkBuddy 额度。</small>
                     </div>
 
                     <h3>工作同事（可以用微信给专家派任务）</h3>

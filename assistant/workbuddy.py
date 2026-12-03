@@ -59,10 +59,33 @@ def build_args(exe, expert=None, session_id=None, resume=False):
         args += ['--permission-mode', 'acceptEdits']
         if tools:
             args += ['--allowedTools', ','.join(tools)]
-    model = str(settings.get('WORKBUDDY_MODEL') or '').strip()
+    model, effort = model_effort(expert)
     if model:
         args += ['--model', model]
+    if effort:
+        args += ['--effort', effort]
     return args
+
+
+EFFORTS = ('minimal', 'low', 'medium', 'high', 'xhigh', 'max')
+
+
+def model_effort(expert=None, cfg=None):
+    """这个专家用的 (模型, 思考深度)：专家单独设了用专家的，否则用通用设置；都空 = WorkBuddy 默认。
+    cfg：配置页传 config 字典进来（它不走 settings）；不传读 settings。"""
+    get = cfg.get if cfg is not None else settings.get
+    agent = (expert or {}).get('agent') if isinstance(expert, dict) else (expert or '')
+    out = []
+    for per_key, all_key in (('WORKBUDDY_EXPERT_MODELS', 'WORKBUDDY_MODEL'),
+                             ('WORKBUDDY_EXPERT_EFFORTS', 'WORKBUDDY_EFFORT')):
+        per = get(per_key) or {}
+        v = per.get(agent) if agent and isinstance(per, dict) else None
+        v = str(v or get(all_key) or '').strip()
+        out.append(v)
+    model, effort = out
+    if effort and effort not in EFFORTS:
+        effort = ''
+    return model, effort
 
 
 def _kill_tree(proc):

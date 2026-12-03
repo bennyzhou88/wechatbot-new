@@ -135,6 +135,11 @@ DEFAULTS = {
     'WORKBUDDY_COMMAND': '',
     # 用哪个模型，留空 = WorkBuddy 默认。可选值见 codebuddy --help 里的 --model
     'WORKBUDDY_MODEL': '',
+    # 思考深度，留空 = WorkBuddy 默认。minimal / low / medium / high / xhigh / max
+    'WORKBUDDY_EFFORT': '',
+    # 每个专家单独的模型 / 思考深度（{专家英文名: 值}），没写的用上面两项（配置页 WorkBuddy 专家里选）
+    'WORKBUDDY_EXPERT_MODELS': {},
+    'WORKBUDDY_EXPERT_EFFORTS': {},
     # 一个任务最长多少秒，超时强制停止
     'WORKBUDDY_TIMEOUT_SECONDS': 900,
     # 放行给 WorkBuddy 的工具（只能读写自己任务目录里的文件）。

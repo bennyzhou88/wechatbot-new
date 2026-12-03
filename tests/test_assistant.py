@@ -712,6 +712,24 @@ def test_workbuddy_disabled_and_sandboxed_inputs(tmp_path, monkeypatch):
     assert wb.build_args('cb')[:2] == ['cb', '-p']
 
 
+def test_workbuddy_model_effort_per_expert():
+    """每个专家可以单独选模型/思考深度，没选的跟通用设置；通用也空就不传（WorkBuddy 默认）。"""
+    from assistant import workbuddy as wb
+    clerk = {'agent': 'order-clerk', 'path': 'p'}
+    other = {'agent': 'other', 'path': 'q'}
+    args = wb.build_args('cb', clerk)
+    assert '--model' not in args and '--effort' not in args
+    settings.configure(overrides={'WORKBUDDY_MODEL': 'glm-5.4', 'WORKBUDDY_EFFORT': 'medium',
+                                  'WORKBUDDY_EXPERT_MODELS': {'order-clerk': 'deepseek-v4.1-flash'},
+                                  'WORKBUDDY_EXPERT_EFFORTS': {'order-clerk': 'low', 'other': 'bogus'}})
+    a = wb.build_args('cb', clerk)
+    assert a[a.index('--model') + 1] == 'deepseek-v4.1-flash' and a[a.index('--effort') + 1] == 'low'
+    b = wb.build_args('cb', other)
+    assert b[b.index('--model') + 1] == 'glm-5.4' and '--effort' not in b   # 不合法的深度不传
+    c = wb.build_args('cb')
+    assert c[c.index('--model') + 1] == 'glm-5.4' and c[c.index('--effort') + 1] == 'medium'
+
+
 def _fake_workbuddy_home(tmp_path):
     """仿 WorkBuddy 的目录：storage/<用户>/global/expert.json + 插件目录里的 agents/<名>.md。"""
     home = tmp_path / 'wbhome'
