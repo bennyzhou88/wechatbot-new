@@ -44,11 +44,14 @@ def find_exe():
     return None
 
 
-def build_args(exe, expert=None):
-    """expert：workbuddy_experts.list_experts() 里的一项，给了就让 WorkBuddy 的这个专家来做。"""
+def build_args(exe, expert=None, session_id=None, resume=False):
+    """expert：workbuddy_experts.list_experts() 里的一项，给了就让 WorkBuddy 的这个专家来做。
+    session_id：接着同一段对话做（第一次 --session-id 新建，之后 --resume 续上；要在同一个目录里跑）。"""
     args = [exe, '-p']
     if expert:
         args += ['--plugin-dir', expert['path'], '--agent', expert['agent']]
+    if session_id:
+        args += ['--resume' if resume else '--session-id', session_id]
     if settings.get('WORKBUDDY_SKIP_PERMISSIONS'):
         args.append('--dangerously-skip-permissions')
     else:
@@ -123,6 +126,10 @@ def busy():
         return _waiting > 0 or _LOCK.locked()
 
 
+def _session_missing(text):
+    return 'no conversation found' in (text or '').lower()
+
+
 def resolve_expert(expert=None):
     """expert 传名字/英文名 → 专家；不传用配置页选的默认专家；都没有返回 None（普通 CodeBuddy）。"""
     from . import workbuddy_experts as X
@@ -136,7 +143,8 @@ def resolve_expert(expert=None):
     return e
 
 
-def run_task(prompt, task_dir, input_files=(), on_queued=None, expert=None):
+def run_task(prompt, task_dir, input_files=(), on_queued=None, expert=None,
+             session_id=None, resume=False):
     """在 task_dir 里让 WorkBuddy 执行 prompt。
 
     expert：交给哪个 WorkBuddy 专家（名字或英文名）；不传用配置页选的默认专家。
@@ -181,7 +189,12 @@ def run_task(prompt, task_dir, input_files=(), on_queued=None, expert=None):
             _waiting -= 1
         log.info('[助理] WorkBuddy 开始任务：%s（专家：%s）', task_dir, exp['name'] if exp else '默认')
         try:
-            code, out, err = runner(build_args(exe, exp), full_prompt, task_dir, timeout)
+            code, out, err = runner(build_args(exe, exp, session_id, resume), full_prompt, task_dir, timeout)
+            # 注意：续不上时 codebuddy 退出码是 0，只在输出里写「No conversation found…」
+            if resume and session_id and _session_missing(f'{out}\n{err}'[:400]):
+                # 续不上（WorkBuddy 清理过旧对话）：开一段新对话重做
+                log.info('[助理] WorkBuddy 对话 %s 续不上，改用新对话', session_id)
+                code, out, err = runner(build_args(exe, exp, session_id, False), full_prompt, task_dir, timeout)
         except TimeoutError:
             raise WorkBuddyError(f'WorkBuddy 超过 {int(timeout)} 秒还没做完，已经停止。'
                                  f'可以把任务拆小一点再试。') from None

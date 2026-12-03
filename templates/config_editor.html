@@ -2322,8 +2322,49 @@ a:hover { color: var(--vl-accent) !important; }
                 const enable = document.getElementById('wbEnable');
                 const status = document.getElementById('wbStatus');
                 const exeBox = document.getElementById('wbExe');
-                let st = { enable: false, experts: [], default: '', codebuddy: '' };
+                let st = { enable: false, experts: [], default: '', codebuddy: '', colleagues: [] };
                 let loaded = false;
+                const colList = document.getElementById('wbColleagueList');
+                const colInput = document.getElementById('wbColleagueNew');
+                attachWechatSuggest(colInput, document.getElementById('wbColleagueSuggest'), (t, e) => say(t, e));
+
+                function renderColleagues() {
+                    colList.innerHTML = '';
+                    const names = st.colleagues || [];
+                    if (!names.length) {
+                        const d = document.createElement('div');
+                        d.className = 'group-chip-empty';
+                        d.textContent = '还没有工作同事，在下面添加';
+                        colList.appendChild(d);
+                    }
+                    names.forEach(n => {
+                        const row = document.createElement('div');
+                        row.className = 'group-chip';
+                        const span = document.createElement('span');
+                        span.textContent = n;
+                        const del = document.createElement('button');
+                        del.type = 'button';
+                        del.className = 'duty-btn-secondary';
+                        del.textContent = '删除';
+                        del.addEventListener('click', () => {
+                            st.colleagues = names.filter(x => x !== n);
+                            save();
+                        });
+                        row.appendChild(span);
+                        row.appendChild(del);
+                        colList.appendChild(row);
+                    });
+                }
+
+                document.getElementById('wbColleagueAdd').addEventListener('click', () => {
+                    const n = colInput.value.trim();
+                    if (!n) return;
+                    if (!loaded) { say('请先等专家列表读完', true); return; }
+                    st.colleagues = st.colleagues || [];
+                    if (!st.colleagues.includes(n)) st.colleagues.push(n);
+                    colInput.value = '';
+                    save();
+                });
 
                 function say(text, isError) {
                     status.textContent = text;
@@ -2335,6 +2376,7 @@ a:hover { color: var(--vl-accent) !important; }
                     exeBox.textContent = st.codebuddy ? ('codebuddy：' + st.codebuddy)
                         : '这台电脑上找不到 codebuddy 命令（需要先安装并登录）';
                     exeBox.classList.toggle('error', !st.codebuddy);
+                    renderColleagues();
                     list.innerHTML = '';
                     if (!st.experts.length) {
                         const d = document.createElement('div');
@@ -2412,7 +2454,8 @@ a:hover { color: var(--vl-accent) !important; }
                     try {
                         const res = await fetch('/workbuddy_experts', {
                             method: 'POST', headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ enable: enable.checked, experts, default: st.default })
+                            body: JSON.stringify({ enable: enable.checked, experts, default: st.default,
+                                                   colleagues: st.colleagues || [] })
                         });
                         const data = await res.json();
                         if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
@@ -4815,6 +4858,22 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
                         <div id="wbList" style="margin-top:8px"></div>
                         <div id="wbStatus" class="duty-status" aria-live="polite"></div>
                         <small>「测试」会让这个专家用一句话介绍自己（不让它碰任何文件），用来确认这台电脑上 codebuddy 已登录、专家能用。会用掉一点 WorkBuddy 额度。</small>
+                    </div>
+
+                    <h3>工作同事（可以用微信给专家派任务）</h3>
+                    <div class="form-group">
+                        <div id="wbColleagueList" class="group-chip-list"></div>
+                        <div class="duty-row">
+                            <input type="text" id="wbColleagueNew" list="wbColleagueSuggest" placeholder="输入几个字，会从微信联系人里提示（有备注显示备注）" maxlength="60" autocomplete="off">
+                            <datalist id="wbColleagueSuggest"></datalist>
+                            <button type="button" id="wbColleagueAdd">添加同事</button>
+                        </div>
+                        <small>
+                            名单里的人<b>私聊这个微信</b>说的话，会直接交给 WorkBuddy 专家去做，做完把答复和文件发回给他（需要先打开上面的开关）。<br>
+                            点名专家：开头写「<b>找跟单文员：</b>把今天的订单整理一下」，之后他说的话都默认找这位专家；没点名就用上面选的默认专家。<br>
+                            专家记得上下文，可以接着说「再改一下」；说「<b>新任务</b>」开始新的对话，说「<b>专家列表</b>」看能找谁。发来的文件和图片会一起交给专家。<br>
+                            名字要和机器人看到的一致：<b>你给他设了备注就是备注名</b>。
+                        </small>
                     </div>
                 </div>
 

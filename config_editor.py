@@ -571,6 +571,7 @@ def _workbuddy_state(cfg):
     return {'enable': cfg.get('WORKBUDDY_ENABLE') is True,
             'experts': [dict(e, checked=e['agent'] in chosen) for e in experts],
             'default': cfg.get('WORKBUDDY_DEFAULT_EXPERT') or '',
+            'colleagues': [n for n in (cfg.get('WORK_COLLEAGUE_LIST') or []) if isinstance(n, str)],
             'codebuddy': exe}
 
 
@@ -590,6 +591,8 @@ def workbuddy_experts():
             default = ''
         values = {'WORKBUDDY_ENABLE': data.get('enable') is True,
                   'WORKBUDDY_EXPERTS': chosen, 'WORKBUDDY_DEFAULT_EXPERT': default}
+        if 'colleagues' in data:
+            values['WORK_COLLEAGUE_LIST'] = _clean_duty_options(data.get('colleagues', []))
         if any(k not in cfg for k in values):
             validate_config()   # 老 config.py 先补上缺的键
         update_config(values)

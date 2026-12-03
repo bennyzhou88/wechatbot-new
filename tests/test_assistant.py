@@ -747,6 +747,87 @@ def test_workbuddy_experts_listed_and_passed_to_codebuddy(tmp_path, monkeypatch)
     assert '--agent' not in calls[-1]
 
 
+def test_colleague_tasks_go_to_workbuddy_expert_with_memory(tmp_path, monkeypatch):
+    from assistant.colleague import ColleagueDesk
+    home = _fake_workbuddy_home(tmp_path)
+    calls = []
+
+    def fake(args, prompt, cwd, timeout):
+        calls.append((args, prompt, cwd))
+        if '整理' in prompt:
+            with open(os.path.join(cwd, '订单跟踪表.xlsx'), 'wb') as f:
+                f.write(b'x')
+        if '--resume' in args and 'stale' in args:
+            return 0, 'No conversation found with session ID: stale', ''
+        return 0, '已整理好 3 张订单。', ''
+
+    _wb_on(monkeypatch, tmp_path, fake, WORKBUDDY_HOME=home,
+           WORKBUDDY_EXPERTS=['order-clerk', 'office-meeting-minutes-advisor'],
+           WORKBUDDY_DEFAULT_EXPERT='office-meeting-minutes-advisor', WORK_COLLEAGUE_LIST=['小李'])
+    m = FakeMessenger()
+    desk = ColleagueDesk(m, state_path=str(tmp_path / 'c.json'))
+    # 同事发来的文件先放进他的目录
+    src = tmp_path / '订单.pdf'
+    src.write_bytes(b'pdf')
+    desk.add_file('小李', str(src))
+    # 点名跟单文员
+    desk.handle('小李', ['找跟单文员：把今天的订单整理一下'])
+    args, prompt, cwd = calls[-1]
+    assert args[args.index('--agent') + 1] == 'order-clerk'
+    assert '--session-id' in args and '--resume' not in args
+    assert prompt.startswith('把今天的订单整理一下') and '订单.pdf' in prompt
+    assert cwd.endswith(os.path.join('colleagues', '小李'))
+    assert m.sent[0] == ('小李', 'text', '收到，交给跟单文员处理，做好发你。')
+    assert ('小李', 'text', '已整理好 3 张订单。') in m.sent
+    assert m.sent[-1][1] == 'file' and m.sent[-1][2].endswith('订单跟踪表.xlsx')
+    sid = args[args.index('--session-id') + 1]
+    # 接着说：还是跟单文员，续上同一段对话，文件不再重复提
+    desk.handle('小李', ['第二张单的数量改成 5'])
+    args, prompt, _ = calls[-1]
+    assert args[args.index('--agent') + 1] == 'order-clerk'
+    assert args[args.index('--resume') + 1] == sid and '订单.pdf' not in prompt
+    # 新任务：开新对话
+    m.sent.clear()
+    desk.handle('小李', ['新任务'])
+    assert '开始新的对话' in m.sent[-1][2]
+    desk.handle('小李', ['再看看'])
+    assert '--session-id' in calls[-1][0]
+    # 专家列表
+    desk.handle('小李', ['专家列表'])
+    assert '跟单文员（跟单文员）（现在找的是它）' not in m.sent[-1][2] and '现在找的是它' in m.sent[-1][2]
+    # 新同事没点名：默认专家
+    desk.handle('小王', ['帮我整理会议'])
+    assert calls[-1][0][calls[-1][0].index('--agent') + 1] == 'office-meeting-minutes-advisor'
+    # 续不上的旧对话：自动开新对话重做
+    desk._state['小王']['sessions']['office-meeting-minutes-advisor'] = 'stale'
+    n = len(calls)
+    desk.handle('小王', ['继续'])
+    assert len(calls) == n + 2 and '--session-id' in calls[-1][0]
+
+
+def test_work_colleague_routed_to_workbuddy(tmp_path, monkeypatch):
+    from assistant import colleague, roles
+    got = []
+    monkeypatch.setattr(colleague.ColleagueDesk, 'handle', lambda self, who, msgs: got.append((who, msgs)))
+    cfg = {'WORK_COLLEAGUE_LIST': ['小李', '同事甲'], 'CUSTOMER_FORWARD_TARGET': '同事甲'}
+    integration, wx, user_names = _setup_integration(tmp_path, monkeypatch, cfg)
+    assert '小李' in wx.listening
+    assert integration.role_of('小李') == roles.WORKER
+    assert integration.bypass_legacy_features('小李')
+    before = set(threading.enumerate())
+    assert integration.handle_batch('小李', ['找跟单文员：整理订单'])
+    _join_new_threads(before)
+    assert got == [('小李', ['找跟单文员：整理订单'])]
+    # 既是值班同事又是工作同事：「#编号」照样转客户，其它交给专家
+    integration._on_new_chat('wxid_c', '客户C', False)
+    got.clear()
+    before = set(threading.enumerate())
+    integration.handle_batch('同事甲', ['#1 有货的', '帮我做个表'])
+    _join_new_threads(before)
+    assert ('客户C', '有货的') in wx.sent and got == [('同事甲', ['帮我做个表'])]
+    integration._S = None
+
+
 def test_workbuddy_runs_one_task_at_a_time(tmp_path, monkeypatch):
     started, release, running, peak = threading.Event(), threading.Event(), [0], [0]
 

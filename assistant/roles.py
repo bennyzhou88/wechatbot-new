@@ -4,6 +4,7 @@ from . import settings
 
 LEADER = 'leader'
 CUSTOMER = 'customer'
+WORKER = 'worker'      # 工作同事：私聊里说的话交给 WorkBuddy 专家（WORK_COLLEAGUE_LIST）
 OTHER = 'other'
 
 # 微信内置会话 / 公众号 / 服务号，不当客户
@@ -42,6 +43,8 @@ class RoleBook:
             return LEADER
         if is_group:
             return OTHER
+        if who in settings.get_list('WORK_COLLEAGUE_LIST'):
+            return WORKER
         if who in settings.get_list('CUSTOMER_IGNORE_LIST'):
             return OTHER
         if who in (settings.get('OWNER_NOTIFY_TARGET'), settings.get('CUSTOMER_FORWARD_TARGET')):

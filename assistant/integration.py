@@ -154,6 +154,8 @@ class _State:
         messenger.on_sent.append(self.desk.record_bot_send)
         self.group = GroupDesk(messenger, on_replied=self.desk.forward_group)
         self.group.ack_writer = self.desk.ack_writer
+        from .colleague import ColleagueDesk
+        self.colleagues = ColleagueDesk(messenger)   # 工作同事 → WorkBuddy 专家
         self.group_names = {}        # 群 username -> (群名, 查的时间)；60 秒后重查
         self.group_listen_fail = {}  # 群名 -> 上次监听失败的时间
         self.wecom = None            # 企业微信桥接（WECOM_ENABLE 打开后才有）
@@ -203,9 +205,12 @@ def setup(wx, get_config, user_names, add_listen, sending_guard, llm_factory):
     forward = settings.get('CUSTOMER_FORWARD_TARGET')
     colleagues = [forward] if forward else []
     colleagues += [n for n in settings.get_list('DUTY_COLLEAGUE_OPTIONS') if n not in colleagues]
-    for name in leaders + [c for c in colleagues if c not in leaders]:
+    workers = [w for w in settings.get_list('WORK_COLLEAGUE_LIST') if w not in leaders + colleagues]
+    for name in leaders + [c for c in colleagues if c not in leaders] + workers:
         if name not in user_names and add_listen(name):
             user_names.append(name)
+    if workers:
+        log.info('[助理] 工作同事（任务交给 WorkBuddy 专家）：%s', workers)
     log.info('[助理] 已启用。领导：%s；客户消息转给：%s；给本人的提醒 → %s',
              leaders or '（未配置）', forward or settings.get('OWNER_NOTIFY_TARGET'),
              settings.get('OWNER_NOTIFY_TARGET'))
@@ -358,6 +363,10 @@ def wait_seconds(who, default, messages=None):
     r = role_of(who)
     if r == roles.CUSTOMER:
         return settings.get_float('CUSTOMER_MERGE_WAIT_SECONDS')
+    if r == roles.WORKER:
+        if messages and all(parse_relay(m) for m in messages):
+            return settings.get_float('RELAY_WAIT_SECONDS')
+        return settings.get_float('LEADER_MERGE_WAIT_SECONDS')
     if r in (roles.LEADER, RELAYER):
         if messages and all(parse_relay(m) for m in messages):
             return settings.get_float('RELAY_WAIT_SECONDS')
@@ -369,7 +378,8 @@ def wait_seconds(who, default, messages=None):
 
 def bypass_legacy_features(who):
     """客户/领导会话、客户群不走原来的提醒解析、表情包、主动发消息等"陪聊"功能。"""
-    return role_of(who) in (roles.CUSTOMER, roles.LEADER, RELAYER) or (enabled() and group_matches(who))
+    return role_of(who) in (roles.CUSTOMER, roles.LEADER, RELAYER, roles.WORKER) or \
+        (enabled() and group_matches(who))
 
 
 def listen_customer_groups(rows, nickname_of):
@@ -509,6 +519,8 @@ def annotate_incoming(msg, who, content):
         else:
             deliver(content)
         return content
+    if enabled() and role_of(who) == roles.WORKER and getattr(msg, 'type', '') in ('file', 'image'):
+        return _worker_attachment(msg, who, content)
     if not enabled() or role_of(who) != roles.LEADER or getattr(msg, 'type', '') != 'file':
         return content
     name = ''
@@ -538,12 +550,37 @@ def annotate_incoming(msg, who, content):
 _pending_files = set()
 
 
+def _worker_attachment(msg, who, content):
+    """工作同事发来的文件/图片：放进他的工作目录，下一条任务一起交给 WorkBuddy 专家。"""
+    kind = getattr(msg, 'type', '')
+    name, src = '', None
+    try:
+        if kind == 'file':
+            name = msg.file_name() or ''
+            src = msg.local_file_path()
+        else:
+            src = msg.download()
+            name = os.path.basename(src) if src else ''
+    except Exception as e:
+        log.warning('[助理] 取同事 %s 发来的%s失败：%s', who, '文件' if kind == 'file' else '图片', e)
+    label = '文件' if kind == 'file' else '图片'
+    if not src or not os.path.exists(src):
+        return (f'[发来{label} {name}，但本地还没有（微信没自动下载）。请在电脑微信里点开下载后，'
+                f'再说一声"文件下好了"]')
+    try:
+        dst = _S.colleagues.add_file(who, src, name)
+    except Exception as e:
+        log.warning('[助理] 保存同事 %s 的%s失败：%s', who, label, e)
+        return f'[发来{label} {name}，保存失败：{e}]'
+    return f'[发来{label} {os.path.basename(dst)}]'
+
+
 def handle_batch(who, messages):
     """处理合并后的一批消息。返回 True 表示助理已处理，bot 不要再走原逻辑。"""
     if not enabled():
         return False
     r = role_of(who)
-    if r not in (roles.CUSTOMER, roles.LEADER, RELAYER):
+    if r not in (roles.CUSTOMER, roles.LEADER, RELAYER, roles.WORKER):
         return False
     # 放到独立线程：智能体一次任务可能要几十秒，客服应答也有随机延迟，
     # 不能卡住 bot 处理其他人消息的那个线程
@@ -574,6 +611,19 @@ def _run_batch(who, r, messages):
             _S.desk.handle(who, messages)
         except Exception as e:
             log.error('[助理] 客服处理 %s 失败：%s', who, e, exc_info=True)
+        return
+    if r == roles.WORKER:
+        rest = messages
+        if _is_colleague(who):                 # 也是值班同事：「#编号 回复」照样转给客户
+            relays, rest = split_relays(messages)
+            if relays:
+                _do_relays(who, relays)
+        if rest:
+            try:
+                _S.colleagues.handle(who, rest)
+            except Exception as e:
+                log.error('[助理] 处理同事 %s 的任务失败：%s', who, e, exc_info=True)
+                _S.m.send_text(who, f'这个没处理成功：{e}')
         return
     rest = messages
     if r in (roles.LEADER, RELAYER):
@@ -616,6 +666,32 @@ def _do_relays(who, relays):
         _S.m.send_text(who, '\n'.join(results))
 
 
+_HISTORY_LINE = re.compile(r'^\[[^\]]*\]\s*([^：]+)：(.*)$')
+
+
+def _start_worker_chat(name, history):
+    """运行中新加进名单的工作同事发来消息：开始监听，并补处理触发发现的那几句（监听前到的收不到）。"""
+    if not _S.add_listen(name):
+        log.warning('[助理] 无法监听工作同事 %s（名字在微信里找不到？）', name)
+        return
+    if name not in _S.user_names:
+        _S.user_names.append(name)
+    log.info('[助理] 接入工作同事：%s', name)
+    pending = []
+    for line in (history or '').strip().splitlines():
+        m = _HISTORY_LINE.match(line.strip())
+        if not m:
+            continue
+        if m.group(1).strip() == '我':
+            pending = []                   # 只要我最后一次说话之后，同事说的
+        else:
+            pending.append(m.group(2).strip())
+    pending = [p for p in pending if p][-5:]
+    if pending:
+        threading.Thread(target=_run_batch, args=(name, roles.WORKER, pending),
+                         name='assistant-worker', daemon=True).start()
+
+
 def _on_new_chat(username, nickname, brand_new):
     """会话列表里出现了没在监听的私聊。"""
     t0 = time.time()
@@ -625,10 +701,13 @@ def _on_new_chat(username, nickname, brand_new):
     if name in settings.get_list('CUSTOMER_IGNORE_LIST') or name in settings.get_list('LEADER_LIST'):
         log.info('[助理] %s 在忽略名单/领导名单里，不当客户', name)
         return
+    history = _S.m.history(name, 10)
+    if name in settings.get_list('WORK_COLLEAGUE_LIST'):
+        _start_worker_chat(name, history)
+        return
     if name == settings.get('OWNER_NOTIFY_TARGET') or _is_colleague(name):
         log.info('[助理] %s 是值班同事/本人提醒对象，不当客户', name)
         return
-    history = _S.m.history(name, 10)
     last = history.strip().splitlines()[-1] if history.strip() else ''
     if not brand_new and '] 我：' in last:
         # 老会话里是"我"先说话（真人在主动联系别人），不当新客户

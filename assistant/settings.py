@@ -143,6 +143,8 @@ DEFAULTS = {
     'WORKBUDDY_EXPERTS': [],
     # 默认专家（英文名），留空 = 普通 WorkBuddy
     'WORKBUDDY_DEFAULT_EXPERT': '',
+    # 工作同事：他们私聊机器人说的话直接交给 WorkBuddy 专家（配置页「WorkBuddy 专家」里加）
+    'WORK_COLLEAGUE_LIST': [],
     # WorkBuddy 数据目录，留空 = C:\Users\<你>\.workbuddy
     'WORKBUDDY_HOME': '',
 
