@@ -127,6 +127,14 @@ class ColleagueDesk:
         lines.append('开头写「找xx：」就交给它，例如「找跟单文员：把今天的订单整理一下」。说「换个话题」或「退出」就不找这位专家了，回到默认。')
         return '\n'.join(lines)
 
+    def names_expert(self, messages):
+        """这批话开头点名了专家（「跟单文员，……」）：交给专家，不当定时任务。"""
+        text = '\n'.join(t for t in (strip_timestamp(m or '').strip() for m in messages) if t)
+        try:
+            return self._pick(text)[0] is not None
+        except Exception:
+            return False
+
     # ------------------------------------------------------------ 处理
     def handle(self, who, messages):
         with self._lock:

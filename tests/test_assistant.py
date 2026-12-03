@@ -859,6 +859,23 @@ def test_work_colleague_routed_to_workbuddy(tmp_path, monkeypatch):
     assert integration.handle_batch('小李', ['找跟单文员：整理订单'])
     _join_new_threads(before)
     assert got == [('小李', ['找跟单文员：整理订单'])]
+    # 定时 / 提醒：交给定时任务，不交给专家；定时不认的照样交给专家
+    sched = []
+    monkeypatch.setattr(integration._S.schedules, 'handle',
+                        lambda who, msgs: sched.append(msgs) or '提醒' in msgs[0])
+    before = set(threading.enumerate())
+    integration.handle_batch('小李', ['下午3点提醒我开会'])
+    integration.handle_batch('小李', ['帮我整理表格'])
+    _join_new_threads(before)
+    assert sorted(sched) == sorted([['下午3点提醒我开会'], ['帮我整理表格']])   # 两个线程，先后不定
+    assert got[-1] == ('小李', ['帮我整理表格']) and len(got) == 2
+    # 点名了专家的话不当定时
+    monkeypatch.setattr(integration._S.colleagues, 'names_expert', lambda msgs: True)
+    before = set(threading.enumerate())
+    integration.handle_batch('小李', ['跟单文员，提醒客户付款'])
+    _join_new_threads(before)
+    assert len(sched) == 2 and got[-1] == ('小李', ['跟单文员，提醒客户付款'])
+    got.clear()
     # 既是值班同事又是工作同事：「#编号」照样转客户，其它交给专家
     integration._on_new_chat('wxid_c', '客户C', False)
     got.clear()

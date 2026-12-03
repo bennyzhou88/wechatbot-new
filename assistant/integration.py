@@ -157,6 +157,9 @@ class _State:
         self.group.ack_writer = self.desk.ack_writer
         from .colleague import ColleagueDesk
         self.colleagues = ColleagueDesk(messenger)   # 工作同事 → WorkBuddy 专家
+        from .schedule import ScheduleDesk, make_db_resolver, make_llm_parser
+        self.schedules = ScheduleDesk(messenger, parse=make_llm_parser(llm_factory),
+                                      resolve=make_db_resolver(wx))   # 提醒 / 定时发消息
         self.group_names = {}        # 群 username -> (群名, 查的时间)；60 秒后重查
         self.group_listen_fail = {}  # 群名 -> 上次监听失败的时间
         self.wecom = None            # 企业微信桥接（WECOM_ENABLE 打开后才有）
@@ -239,6 +242,7 @@ def setup(wx, get_config, user_names, add_listen, sending_guard, llm_factory):
                 on_scan=lambda rows: listen_customer_groups(rows, db.get_nickname))
             _S.watcher.start()
             log.info('[助理] 新客户自动发现已启动')
+    _S.schedules.start()
     if not WECOM_SEALED:
         threading.Thread(target=_watch_wecom_switch, name='wecom-switch', daemon=True).start()
     return _S
@@ -378,6 +382,9 @@ def wait_seconds(who, default, messages=None):
     if r == roles.WORKER:
         if messages and all(parse_relay(m) for m in messages):
             return settings.get_float('RELAY_WAIT_SECONDS')
+        if (messages and _S is not None and _S.schedules.has_pending(who)
+                and all(_S.schedules.is_reply_word(m) for m in messages)):
+            return settings.get_float('RELAY_WAIT_SECONDS')     # 定时的「确认」「取消」快点回
         return colleague_wait(who)
     if r in (roles.LEADER, RELAYER):
         if messages and all(parse_relay(m) for m in messages):
@@ -755,6 +762,13 @@ def _run_batch(who, r, messages):
             relays, rest = split_relays(messages)
             if relays:
                 _do_relays(who, relays)
+        if rest and not _S.colleagues.names_expert(rest):
+            # 提醒 / 定时发消息（「下午 3 点提醒我……」「明天 9 点给小李发：……」「我的定时」「确认」……）
+            try:
+                if _S.schedules.handle(who, rest):
+                    return
+            except Exception as e:
+                log.error('[助理] 处理 %s 的定时任务失败：%s', who, e, exc_info=True)
         if rest:
             try:
                 _S.colleagues.handle(who, rest)

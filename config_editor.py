@@ -654,6 +654,57 @@ def workbuddy_expert_test():
     return jsonify({'reply': out[-600:], 'seconds': round(time.time() - t0, 1)})
 
 
+# ---------------------------------------------------------------- 定时任务（提醒 / 定时发消息）
+# 机器人（bot.py 进程）和配置页读写同一个 workspace/schedules.json；机器人每次用前会看文件有没有被改过。
+def _schedules_path(cfg):
+    return os.path.join(_assistant_work_root(cfg), 'schedules.json')
+
+
+def _read_schedules(cfg):
+    try:
+        with open(_schedules_path(cfg), 'r', encoding='utf-8') as f:
+            data = json.load(f)
+        if isinstance(data, dict):
+            return data
+    except (OSError, ValueError):
+        pass
+    return {'next_id': 1, 'tasks': [], 'history': []}
+
+
+@app.route('/schedules', methods=['GET', 'POST'])
+@login_required
+def schedules():
+    """GET：所有人的定时任务 + 最近发过的；POST {delete: 编号}：删除一条。"""
+    from assistant.schedule import describe_repeat
+    cfg = parse_config()
+    data = _read_schedules(cfg)
+    if request.method == 'POST':
+        try:
+            tid = int((request.get_json(silent=True) or {}).get('delete'))
+        except (TypeError, ValueError):
+            return jsonify({'error': '编号不对'}), 400
+        before = len(data.get('tasks', []))
+        data['tasks'] = [t for t in data.get('tasks', []) if t.get('id') != tid]
+        if len(data['tasks']) == before:
+            return jsonify({'error': f'没有编号 {tid}（可能刚发完或已被取消）'}), 404
+        path = _schedules_path(cfg)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + '.tmp', 'w', encoding='utf-8') as f:
+            json.dump(data, f, ensure_ascii=False, indent=1)
+        os.replace(path + '.tmp', path)
+
+    def row(t):
+        rep = describe_repeat(t.get('repeat'))
+        to = '自己' if t.get('kind') == 'self' else (('群「%s」' if t.get('kind') == 'group' else '%s') % t.get('target', ''))
+        return {'id': t.get('id'), 'owner': t.get('owner', ''), 'to': to, 'text': t.get('text', ''),
+                'when': (rep + ' ' + t['repeat'].get('time', '')) if rep else t.get('next', ''),
+                'next': t.get('next', ''), 'status': t.get('status', 'active'),
+                'result': t.get('result', ''), 'done': t.get('done', '')}
+    tasks = sorted(data.get('tasks', []), key=lambda t: t.get('next', ''))
+    hist = list(reversed(data.get('history', [])))[:30]
+    return jsonify({'tasks': [row(t) for t in tasks], 'history': [row(t) for t in hist]})
+
+
 # ---------------------------------------------------------------- WorkBuddy 对话网页（调试用）
 # CodeBuddy 按「在哪个文件夹运行」分开存对话：同事的任务在 workspace/colleagues/<名字>，
 # 领导的任务每次一个 workspace/workbuddy/<时间>。在那个文件夹里运行 `codebuddy --serve --open`

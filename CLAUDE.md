@@ -159,6 +159,7 @@
 - 坑（v2026.12.3.16 修）：配置页 `initWorkBuddy` 以前只在点左侧菜单时 `load()`；页面记住上次的标签直接停在这页时什么都没读，显示开关关、名单空，用户一改 `save()` 就把空的专家/同事名单写回 config.py。现在打开就 load，`loaded` 前 save 拒绝。
 - **同事等待时间（v2026.12.3.17 用户要求）**：同事停下多少秒才把消息合并交给专家，每人可设：`WORK_COLLEAGUE_WAIT`（{名字: 秒}，和默认相同的不存）> `COLLEAGUE_MERGE_WAIT_SECONDS`（20）；`integration.colleague_wait`；配置页同事行里的数字框，走 `/workbuddy_experts` POST 的 `waits` / `wait_default`。以前用 `LEADER_MERGE_WAIT_SECONDS`。
 - **查看对话网页（v2026.12.3.13）**：CodeBuddy 按运行文件夹分开存对话（`~/.codebuddy/projects/<路径编码>/<会话>.jsonl`），网页版 `codebuddy --serve --open` 只显示启动时所在文件夹的对话（用户实测：在默认位置打开是空的，cd 到 `workspace\colleagues\<名>` 才有）。配置页按钮 `/workbuddy_web`（GET 列 colleagues/* 和最近 15 个 workbuddy/*；POST {key} 只允许这两个目录下）用 `cmd /c "title … && codebuddy --serve --open"` + CREATE_NEW_CONSOLE 开窗口，`_wb_web_procs` 防重复开。开发机实测能起服务。
+- **定时任务（v2026.12.3.21 用户要求）**：`assistant/schedule.py` 的 `ScheduleDesk`。只给工作同事用（`_run_batch` WORKER 分支里、交给专家之前；开头点名专家的不走定时）。`looks_like_schedule` 先用关键词过滤（含「提醒」，或时间词 + 给/在…发），再用 Chat 模型按 `PARSE_PROMPT` 解析成 JSON（模型说不是定时就照常交给专家）。提醒自己：直接定、到点只发内容（用户选格式 C）；发给别人/群：`make_db_resolver` 在微信库里核对名字（找不到/多个就让他重说），先回确认，「确认/取消」（有待确认时 `wait_seconds` 只等 RELAY_WAIT）。存 `workspace/schedules.json`（配置页 `/schedules` 也读写，所以每次用前比 mtime 重读）。`tick` 每 10 秒；晚 `SCHEDULE_LATE_GRACE_MINUTES`（30）分钟内照发，再晚标 missed 通知设的人，可「补发 N」；发送失败也通知。时间不限（用户要求）。⏳ 没用真模型测过解析（开发机的 space-bunny-free 不可用），没实机测。
 - 待定：用户提到"把表格上传到下单平台"需要浏览器操作，平台和流程还没确定。
 
 ## 实机状态
