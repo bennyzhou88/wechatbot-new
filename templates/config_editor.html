@@ -2486,6 +2486,12 @@ a:hover { color: #06ad56 !important; }
                 }
 
                 async function save() {
+                    // 还没读到已保存的设置就保存，会把空名单写回去（2026-12-03 实机：开关和同事每次「重置」）
+                    if (!loaded) {
+                        say('还没读到已保存的设置，请稍等再改', true);
+                        await load();
+                        return;
+                    }
                     const experts = st.experts.filter(e => e.checked).map(e => e.agent);
                     if (!experts.includes(st.default)) st.default = '';
                     say('正在保存…');
@@ -2529,6 +2535,9 @@ a:hover { color: #06ad56 !important; }
                 document.getElementById('wbRefresh').addEventListener('click', load);
                 document.querySelectorAll('a[data-target="section-workbuddy"]').forEach(a =>
                     a.addEventListener('click', () => { if (!loaded) load(); }));
+                // 页面一打开就读（以前只在点左侧菜单时读：直接停在这一页打开时什么都没读到）
+                if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', load);
+                else load();
             })();
 
             // ---------------- 群消息回复：前缀（可勾选）、员工名单、等待秒数，改完立即生效 ----------------
