@@ -13,6 +13,7 @@
 import json
 import logging
 import os
+import random
 import re
 import shutil
 import threading
@@ -176,9 +177,10 @@ class ColleagueDesk:
         def ack():
             if not acked.is_set():
                 acked.set()
-                text = str(settings.get('COLLEAGUE_ACK_TEXT') or '').strip()
-                if text:
-                    self.m.send_text(who, text)
+                # 每次随机挑一句，同一个人不老收到一模一样的话（2026-12-03 用户选的）
+                pool = [s.strip() for s in settings.get_list('COLLEAGUE_ACK_MESSAGES') if str(s).strip()]
+                if pool:
+                    self.m.send_text(who, random.choice(pool))
 
         timer = threading.Timer(max(0.0, float(settings.get('COLLEAGUE_ACK_DELAY_SECONDS') or 0)), ack)
         timer.daemon = True

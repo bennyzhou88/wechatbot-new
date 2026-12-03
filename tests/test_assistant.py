@@ -823,7 +823,8 @@ def test_colleague_slow_task_says_wait_once(tmp_path, monkeypatch):
     m = FakeMessenger()
     desk = ColleagueDesk(m, state_path=str(tmp_path / 'c.json'))
     desk.handle('小李', ['整理表格'])
-    assert [t for _, _, t in m.sent] == ['好的，我整理一下，稍等', '做好了。']
+    texts = [t for _, _, t in m.sent]
+    assert texts[0] in settings.DEFAULTS['COLLEAGUE_ACK_MESSAGES'] and texts[1:] == ['做好了。']
     time.sleep(0.2)
     assert len(m.sent) == 2
 
