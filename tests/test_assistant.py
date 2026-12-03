@@ -927,6 +927,18 @@ def test_group_reply_forwarded_to_duty_and_relayed_back_with_at(tmp_path):
     assert desk.forward_group('EWE群', '李四', ['在吗'], clock.t) is False
 
 
+def test_emoji_caption_from_message_xml(monkeypatch):
+    from assistant import media_reader
+    # 两种存法（本机真实数据的格式）：emojiattr = {1: 文字}；desc = {1: {1: 'default', 2: 文字}}
+    assert media_reader.emoji_caption('<emoji emojiattr="ChLov5nlsLHlj6vlgZrkuJPkuJo=" desc=""/>') == '这就叫做专业'
+    assert media_reader.emoji_caption('<emoji emojiattr="" desc="ChcKB2RlZmF1bHQSDOaBreWWnOWPkei0og=="/>') == '恭喜发财'
+    assert media_reader.emoji_caption('<emoji emojiattr="" desc=""/>') == ''
+    # 有自带文字：直接用，不识图
+    monkeypatch.setattr(media_reader, 'describe_image', lambda *a: pytest.fail('不该识图'))
+    msg = types.SimpleNamespace(type='emotion', _row={'content': '<emoji desc="Cg4KB2RlZmF1bHQSA+aXqQ=="/>'})
+    assert media_reader.read_message(msg) == '[表情：早]'
+
+
 def test_receipt_for_waybill_and_pdf(tmp_path, monkeypatch):
     from assistant import media_reader
     # PDF 文件、识图认出快递单 → 标记
