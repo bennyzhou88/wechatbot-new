@@ -1,6 +1,6 @@
 # 微信小秘
 
-![版本](https://img.shields.io/badge/版本-v2026.12.3.17-2ea44f)
+![版本](https://img.shields.io/badge/版本-v2026.12.3.18-2ea44f)
 ![平台](https://img.shields.io/badge/平台-Windows%2010%2F11-0078d6)
 ![微信](https://img.shields.io/badge/微信-4.1.12%2B-07c160)
 ![许可证](https://img.shields.io/badge/许可证-GPL--3.0-blue)
@@ -146,6 +146,7 @@ flowchart LR
 
 版本号格式是 **v年.月.日.序号**：当天每更新一次，序号加 1。
 
+- **v2026.12.3.18**：页面底部法律声明改成微信小秘版本：保留原项目（umaru）和前一修改版本（阿文睡不醒 / fanyuantaier）的版权与源码地址（GPL 要求），加上本版本版权 bennyzhou88 和源码地址，去掉前一作者的 B 站 / PyPI 推广，「学习和娱乐」改为「学习和工作」。
 - **v2026.12.3.17**：工作同事的消息等待时间可以每人单独设：配置页「WorkBuddy 专家」的同事名单里每人一个「等 N 秒」，另有一个默认值（`WORK_COLLEAGUE_WAIT` / `COLLEAGUE_MERGE_WAIT_SECONDS`，默认 20 秒，以前和领导共用 `LEADER_MERGE_WAIT_SECONDS`），改完立即生效。
 - **v2026.12.3.16**：修复配置页「WorkBuddy 专家」每次打开都像被重置：直接停在这一页打开时没读取已保存的设置（开关显示关、同事名单空），这时一改就把空名单存回去；现在页面一打开就读取，没读到之前不让保存。
 - **v2026.12.3.15**：同事任务超过 15 秒时先回的那句，改成从「好的，稍等 / 收到，稍等一下 / 稍等，我看看 / 好，马上」里随机挑一句（`COLLEAGUE_ACK_MESSAGES`，代替原来的 `COLLEAGUE_ACK_TEXT`）。
