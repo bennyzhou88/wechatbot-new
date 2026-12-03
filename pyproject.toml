@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "wechatbot-new"
-version = "2026.12.3.13"
+version = "2026.12.3.14"
 description = "微信小秘：电脑微信上的工作助理——客户消息自动应答并转给值班同事、领导任务（订单整理成 Excel、日程、WorkBuddy 做 PPT），保留 AI 陪聊；兼容微信 4.1.12+"
 readme = "readme.md"
 requires-python = ">=3.9"

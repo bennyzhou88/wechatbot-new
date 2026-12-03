@@ -20,6 +20,7 @@ import uuid
 
 from . import settings, workbuddy
 from . import workbuddy_experts as X
+from .customer import strip_timestamp
 
 log = logging.getLogger('assistant.colleague')
 
@@ -132,7 +133,9 @@ class ColleagueDesk:
             self._handle(who, messages)
 
     def _handle(self, who, messages):
-        text = '\n'.join(m.strip() for m in messages if m and m.strip()).strip()
+        # bot.py 会在每条消息前加「[2026-12-03 Thursday 22:52:26] 」，不去掉的话点名专家认不出来
+        msgs = [strip_timestamp(m or '').strip() for m in messages]
+        text = '\n'.join(m for m in msgs if m).strip()
         p = self._person(who)
         if text in _LIST_WORDS:
             self.m.send_text(who, self._list_text(who))

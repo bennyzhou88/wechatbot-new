@@ -804,6 +804,10 @@ def test_colleague_tasks_go_to_workbuddy_expert_with_memory(tmp_path, monkeypatc
     n = len(calls)
     desk.handle('小王', ['继续'])
     assert len(calls) == n + 2 and '--session-id' in calls[-1][0]
+    # bot.py 给消息加的时间戳前缀不影响点名（2026-12-03 实机：「[… 22:52:26] 跟单文员，…」被当成默认专家）
+    desk.handle('小王', ['[2026-12-03 Thursday 22:52:26] 跟单文员，把刚刚说的做成 XLS'])
+    args, prompt, _ = calls[-1]
+    assert args[args.index('--agent') + 1] == 'order-clerk' and prompt.startswith('把刚刚说的做成 XLS')
 
 
 def test_colleague_slow_task_says_wait_once(tmp_path, monkeypatch):
