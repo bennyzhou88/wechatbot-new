@@ -150,38 +150,49 @@ def make_llm_parser(llm_factory):
     return parse
 
 
+MAX_CHOICES = 9
+
+
 def make_db_resolver(wx):
-    """返回 resolve(name, kind) -> (确定的名字或 None, 候选名单)。读本机微信数据库；读不到就原样相信。"""
-    def resolve(name, kind):
+    """返回 find(name, kind) -> [(发送用的名字, 给人看的说明), ...]：名字里含这几个字的都算（不分大小写），
+    一模一样的排前面。读本机微信数据库；读不到就原样相信（只返回它自己）。"""
+    def find(name, kind):
         db = getattr(wx, '_db', None)
         if db is None:
-            return name, []
+            return [(name, name)]
+        key = name.lower()
         try:
+            out = []
             if kind == 'group':
-                names = [n for u, n in (db.nickname_map() or {}).items() if str(u).endswith('@chatroom') and n]
-                if name in names:
-                    return name, []
-                return None, [n for n in names if name in n][:6]
-            hits = db.search_contact(name) or []
-            cands = []
-            for h in hits:
-                shown = h.get('remark') or h.get('nick_name') or ''
-                if name in (h.get('remark'), h.get('nick_name')):
-                    return shown, []
-                if shown and shown not in cands:
-                    cands.append(shown)
-            return None, cands[:6]
+                for u, n in (db.nickname_map() or {}).items():
+                    if str(u).endswith('@chatroom') and n and key in n.lower() and (n, n) not in out:
+                        out.append((n, n))
+            else:
+                for h in db.search_contact(name) or []:
+                    u = str(h.get('username') or '')
+                    if u.endswith('@chatroom') or u.startswith('gh_'):
+                        continue
+                    remark, nick = (h.get('remark') or '').strip(), (h.get('nick_name') or '').strip()
+                    if key not in remark.lower() and key not in nick.lower():
+                        continue
+                    send = remark or nick
+                    label = f'{remark}（微信名：{nick}）' if remark and nick and remark != nick else send
+                    if send and all(send != s for s, _ in out):
+                        out.append((send, label))
+            out.sort(key=lambda x: (x[0].lower() != key, len(x[0])))   # 一模一样的、短的排前面
+            return out
         except Exception as e:
             log.warning('[助理] 查联系人「%s」失败，按原名字处理：%s', name, e)
-            return name, []
-    return resolve
+            return [(name, name)]
+    return find
 
 
 class ScheduleDesk:
-    def __init__(self, messenger, parse=None, resolve=None, path=None, now=None):
+    def __init__(self, messenger, parse=None, find=None, path=None, now=None):
         self.m = messenger
         self.parse = parse
-        self.resolve = resolve or (lambda name, kind: (name, []))
+        self.find = find or (lambda name, kind: [(name, name)])
+        self._choosing = {}          # 设的人 -> (还没定对象的任务, [(发送名, 说明)], 过期时间)
         self.path = path or os.path.join(settings.work_dir(), 'schedules.json')
         self.now = now or dt.datetime.now
         self._lock = threading.RLock()
@@ -229,12 +240,15 @@ class ScheduleDesk:
 
     # ------------------------------------------------------------ 微信里的说法
     def has_pending(self, who):
+        """有在等他回「确认」或回数字选人的。"""
         p = self._pending.get(who)
-        return bool(p and p[1] > self.now())
+        c = self._choosing.get(who)
+        return bool((p and p[1] > self.now()) or (c and c[2] > self.now()))
 
     @staticmethod
     def is_reply_word(text):
-        return strip_timestamp(text) in _CONFIRM | _CANCEL
+        t = strip_timestamp(text).rstrip('.。号')
+        return t in _CONFIRM | _CANCEL or (t.isdigit() and len(t) <= 2)
 
     def handle(self, who, messages):
         """处理一批消息。是定时相关的就回复并返回 True；不是返回 False（交给专家）。"""
@@ -243,7 +257,10 @@ class ScheduleDesk:
             return False
         with self._lock:
             self._load()
-            if self.has_pending(who):
+            if who in self._choosing and self._pick_choice(who, text):
+                return True
+            p = self._pending.get(who)
+            if p and p[1] > self.now():
                 if text in _CONFIRM:
                     return self._confirm(who)
                 if text in _CANCEL:
@@ -322,34 +339,74 @@ class ScheduleDesk:
         if when <= now:
             self.m.send_text(who, f'{when:%m-%d %H:%M} 已经过了，要哪天几点？换个时间再说一遍就行。')
             return True
-        label = ''
-        if kind != 'self':
-            found, cands = self.resolve(target, 'group' if kind == 'group' else 'person')
-            if not found:
-                what = '群' if kind == 'group' else '人'
-                if cands:
-                    self.m.send_text(who, f'找到几个名字像「{target}」的{what}：{"、".join(cands)}。'
-                                          f'请用完整的名字再说一遍。')
-                else:
-                    self.m.send_text(who, f'微信里找不到叫「{target}」的{what}。请用微信里显示的名字（设了备注就用备注）再说一遍。')
-                return True
-            label = found
-        task = {'owner': who, 'kind': kind, 'target': label or who, 'text': body,
+        task = {'owner': who, 'kind': kind, 'target': who, 'text': body,
                 'next': _now_str(when), 'repeat': repeat if repeat and repeat['kind'] != 'none' else {'kind': 'none'},
                 'source': text[:200], 'status': 'active'}
-        rep = describe_repeat(task['repeat'])
-        when_txt = (f"{rep} {task['repeat']['time']}（第一次 {_friendly(when, now)}）" if rep
-                    else _friendly(when, now))
+        self._choosing.pop(who, None)
+        self._pending.pop(who, None)
         if kind == 'self':
             tid = self._add(task)
-            self.m.send_text(who, f'好的，{when_txt} 提醒你：{body}\n'
+            self.m.send_text(who, f'好的，{self._when_txt(task)} 提醒你：{body}\n'
                                   f'（编号 {tid}。发「我的定时」查看全部，发「取消定时 {tid}」取消这条）')
             return True
-        self._pending[who] = (task, now + dt.timedelta(minutes=_PENDING_MINUTES))
-        where = f'在群「{label}」里' if kind == 'group' else f'给「{label}」'
-        self.m.send_text(who, f'{when_txt} {where}发：{body}\n'
+        # 找人/找群：名字里含这几个字的都算（2026-12-04 用户要求：说 Heidi 找到好几个就问是哪个）
+        what = '群' if kind == 'group' else '人'
+        cands = list(self.find(target, 'group' if kind == 'group' else 'person') or [])
+        if not cands:
+            self.m.send_text(who, f'微信里找不到名字里有「{target}」的{what}。'
+                                  f'请用微信里显示的名字（设了备注就用备注）再说一遍。')
+            return True
+        if len(cands) == 1:
+            return self._ask_confirm(who, task, cands[0][0])
+        shown = cands[:MAX_CHOICES]
+        lines = [f'找到 {len(cands)} 个名字里有「{target}」的{what}，是哪一个？回数字就行：']
+        lines += [f'{i}. {label}' for i, (_send, label) in enumerate(shown, 1)]
+        if len(cands) > len(shown):
+            lines.append(f'（还有 {len(cands) - len(shown)} 个没列出来，名字说完整一点能找得更准）')
+        lines.append('都不是就回「取消」，或者换个名字重新说一遍。')
+        self._choosing[who] = (task, shown, now + dt.timedelta(minutes=_PENDING_MINUTES))
+        self.m.send_text(who, '\n'.join(lines))
+        return True
+
+    def _when_txt(self, task):
+        when, now = _parse_dt(task['next']), self.now()
+        rep = describe_repeat(task['repeat'])
+        return (f"{rep} {task['repeat']['time']}（第一次 {_friendly(when, now)}）" if rep
+                else _friendly(when, now))
+
+    def _ask_confirm(self, who, task, target):
+        task['target'] = target
+        self._pending[who] = (task, self.now() + dt.timedelta(minutes=_PENDING_MINUTES))
+        where = f'在群「{target}」里' if task['kind'] == 'group' else f'给「{target}」'
+        self.m.send_text(who, f'{self._when_txt(task)} {where}发：{task["text"]}\n'
                               f'回「确认」定好，回「取消」不定。时间或内容不对，直接重新说一遍就行。')
         return True
+
+    def _pick_choice(self, who, text):
+        """正在选人：回数字或完整名字就选中；回「取消」不定；说别的就当没在选。返回 True 表示处理了。"""
+        task, cands, exp = self._choosing[who]
+        if exp <= self.now():
+            self._choosing.pop(who, None)
+            return False
+        pick = None
+        num = text.strip().rstrip('.。号')
+        if num.isdigit():
+            i = int(num)
+            if not 1 <= i <= len(cands):
+                self.m.send_text(who, f'回 1 到 {len(cands)} 之间的数字就行，都不是就回「取消」。')
+                return True
+            pick = cands[i - 1]
+        else:
+            pick = next((c for c in cands if text in c), None)
+        if pick:
+            self._choosing.pop(who, None)
+            return self._ask_confirm(who, task, pick[0])
+        if text in _CANCEL:
+            self._choosing.pop(who, None)
+            self.m.send_text(who, '好的，这条不定了。')
+            return True
+        self._choosing.pop(who, None)
+        return False
 
     def _add(self, task):
         task['id'] = int(self._data['next_id'])

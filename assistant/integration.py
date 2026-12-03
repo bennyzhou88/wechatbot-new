@@ -159,7 +159,7 @@ class _State:
         self.colleagues = ColleagueDesk(messenger)   # 工作同事 → WorkBuddy 专家
         from .schedule import ScheduleDesk, make_db_resolver, make_llm_parser
         self.schedules = ScheduleDesk(messenger, parse=make_llm_parser(llm_factory),
-                                      resolve=make_db_resolver(wx))   # 提醒 / 定时发消息
+                                      find=make_db_resolver(wx))   # 提醒 / 定时发消息
         self.group_names = {}        # 群 username -> (群名, 查的时间)；60 秒后重查
         self.group_listen_fail = {}  # 群名 -> 上次监听失败的时间
         self.wecom = None            # 企业微信桥接（WECOM_ENABLE 打开后才有）

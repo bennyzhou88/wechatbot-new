@@ -37,12 +37,10 @@ def _desk(tmp_path, parsed, people=('小李',), groups=('澳洲订单群',)):
         calls.append(text)
         return parsed.pop(0)
 
-    def resolve(name, kind):
+    def find(name, kind):
         pool = groups if kind == 'group' else people
-        if name in pool:
-            return name, []
-        return None, [p for p in pool if name in p]
-    d = ScheduleDesk(m, parse=parse, resolve=resolve, path=str(tmp_path / 's.json'), now=clock)
+        return [(p, p) for p in pool if name.lower() in p.lower()]
+    d = ScheduleDesk(m, parse=parse, find=find, path=str(tmp_path / 's.json'), now=clock)
     return d, m, clock, calls
 
 
@@ -85,14 +83,33 @@ def test_send_to_other_needs_confirm_and_cancel(tmp_path):
     assert m.sent[-1] == ('小李', '记得交报价单')
 
 
-def test_unknown_or_ambiguous_person_asks(tmp_path):
-    d, m, _, _ = _desk(tmp_path, [_p(target_type='person', target='老王', text='开会', time='09:00', date='2026-12-04'),
-                                  _p(target_type='person', target='李', text='开会', time='09:00', date='2026-12-04')],
+def test_unknown_person_asks(tmp_path):
+    d, m, _, _ = _desk(tmp_path, [_p(target_type='person', target='老王', text='开会', time='09:00', date='2026-12-04')],
                        people=('小李', '李总'))
     d.handle('benny', ['明天 9 点给老王发：开会'])
-    assert '找不到叫「老王」的人' in m.sent[-1][1] and not d.has_pending('benny')
-    d.handle('benny', ['明天 9 点给李发：开会'])
-    assert '小李、李总' in m.sent[-1][1]
+    assert '找不到名字里有「老王」的人' in m.sent[-1][1] and not d.has_pending('benny')
+
+
+def test_fuzzy_name_choose_by_number(tmp_path):
+    p = dict(target_type='person', target='heidi', text='开会', time='09:00', date='2026-12-04')
+    d, m, clock, _ = _desk(tmp_path, [_p(**p), _p(**p), _p(**p)],
+                           people=('Heidi', 'Heidi 2', '美杜莎Heidi', '小李'))
+    d.handle('benny', ['明天 9 点给heidi发：开会'])
+    ask = m.sent[-1][1]
+    assert '找到 3 个名字里有「heidi」的人' in ask and '1. Heidi\n2. Heidi 2\n3. 美杜莎Heidi' in ask
+    assert d.has_pending('benny') and d.is_reply_word('2') and d.tasks() == []
+    assert d.handle('benny', ['5'])                      # 超出范围：提示，不定
+    assert '1 到 3' in m.sent[-1][1]
+    assert d.handle('benny', ['3'])
+    assert '给「美杜莎Heidi」发：开会' in m.sent[-1][1] and '回「确认」' in m.sent[-1][1]
+    assert d.handle('benny', ['确认']) and d.tasks()[0]['target'] == '美杜莎Heidi'
+    # 回完整名字也行；回「取消」不定
+    d.handle('benny', ['明天 9 点给heidi发：开会'])
+    assert d.handle('benny', ['Heidi 2']) and '给「Heidi 2」发' in m.sent[-1][1]
+    d.handle('benny', ['取消'])
+    d.handle('benny', ['明天 9 点给heidi发：开会'])
+    assert d.handle('benny', ['取消']) and m.sent[-1][1] == '好的，这条不定了。'
+    assert len(d.tasks()) == 1 and not d.has_pending('benny')
 
 
 def test_missing_time_gives_hints(tmp_path):
