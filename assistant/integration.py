@@ -233,11 +233,18 @@ def setup(wx, get_config, user_names, add_listen, sending_guard, llm_factory):
                 on_scan=lambda rows: listen_customer_groups(rows, db.get_nickname))
             _S.watcher.start()
             log.info('[助理] 新客户自动发现已启动')
-    threading.Thread(target=_watch_wecom_switch, name='wecom-switch', daemon=True).start()
+    if not WECOM_SEALED:
+        threading.Thread(target=_watch_wecom_switch, name='wecom-switch', daemon=True).start()
     return _S
 
 
 # ---------------------------------------------------------------- 企业微信
+# 2026-12-03 用户要求封存：改用两个个人微信，企业微信代码（assistant/wecom.py、drivers/wecom_*.py、
+# drivers/human.py、tools/*_wecom.py）原样留着，但启动时不开监视线程、不导入，WECOM_ENABLE 打开也不启动。
+# 要恢复：把这里改成 False。
+WECOM_SEALED = True
+
+
 def _watch_wecom_switch():
     """WECOM_ENABLE 打开时启动企业微信轮询（运行中打开也行）；关掉时轮询自己停下。"""
     while _S is not None:
@@ -252,6 +259,9 @@ def _watch_wecom_switch():
 
 def start_wecom(driver=None):
     """创建企业微信驱动和桥接，开始轮询。driver 可传假的（测试用）。"""
+    if WECOM_SEALED and driver is None:
+        log.info('[助理] 企业微信功能已封存，不启动')
+        return None
     from .wecom import WecomBridge
     if driver is None:
         from drivers.wecom_driver import WecomDriver

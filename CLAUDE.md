@@ -112,6 +112,7 @@
 - 以前 wxbot.py 设的是 fast 档（光标 3~6 步近乎瞬移）。现在 wxbot.py 注册了自定义 `balanced` 档并设为默认（8~16 步、间隔 1.2~3 秒、15 条/120 秒、冷却 10~25 秒），实测每条只比 fast 多约 0.4 秒。旧版 wechatauto 字段不同时退回 fast。
 - `config.py` 的 `WECHAT_RHYTHM`（DEFAULTS 里有，配置页会自动补键）；环境变量 `WECHATAUTO_RHYTHM` 优先。启动日志打印「拟人节奏档位」。
 - 企业微信开发已暂停（用户 2026-12-02 决定改用两个个人微信）。
+- 2026-12-03 用户要求**封存**（v2026.12.3.7）：`integration.WECOM_SEALED = True`，启动不开 `wecom-switch` 线程，`start_wecom()` 不传假 driver 时直接返回 None；企业微信代码和测试原样保留（本来就是用到才 import）。恢复改成 False。
 
 ## 两个个人微信 = 两套程序各管一个号（2026-12-02，v2026.12.2.11）
 - 用户选的方案：复制一套程序（`python tools/make_copy.py`，默认放在「<文件夹>-2」，`program_copy.py` 定规则：代码覆盖、prompts 等只补缺、workspace/记忆不复制、config.py 首次复制时 PORT+1 且 WECHAT_ACCOUNT 清空；副本里 `.copy_source.txt` 记主程序位置，主程序版本更新后副本启动会提醒）。副本**不在 Syncthing 里**，代码更新靠在机器人电脑上重跑 make_copy。
