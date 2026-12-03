@@ -142,7 +142,7 @@
 - **机器人实际跑在另一台电脑上**：路径是 `C:\欧兹德工作\AI工作区\GitHub\wechatbot-work`（Python 3.13）。这台电脑上的 `D:\AI工作区\github\wechatbot-work` 是开发目录。
 - 2026-12-03 用户确认：机器人（测试）电脑现在的路径是 `C:\AIwork\GitHub\wechatbot-work`（日志里看到的），上面那个旧路径作废。
 - Syncthing 是**单向同步**（2026-12-03 用户说明）：只从这台开发机发到机器人电脑。机器人电脑的 `config.py`、`workspace/`、`workspace/logs/` **不会**同步回来——本机的 config.py 和日志是旧的，不能拿来判断机器人那边的设置；要看日志/设置请用户截图或复制过来。
-  - 本机的 `config.py`、`workspace/` 如果有改动会被发过去，可能盖掉机器人电脑上的设置：不要在本机改它们，测试用临时目录。
+  - 2026-12-03 起本机 `.stignore` 加了 `/config.py`、`/workspace`（用户同意）：只同步代码，两边的设置和运行记录各管各的。测试电脑那边也要在 Syncthing 里加同样两行忽略规则，否则点「还原本地更改」可能删掉它们。
   - 两边同时改同一个文件会生成 `*.sync-conflict-*` 副本（不要提交）。
   - 本机 `.stignore`（Syncthing 不同步它本身）排除了 `.git`、`__pycache__`、`.pytest_cache`、`*.lock`、`AGENTS.md`。
   - **机器人日志**：v2026.12.2.6 起写到 `workspace/logs/bot_YYYYMMDD.log`（按天、留 14 天），同步过来直接读，不用用户截图。
