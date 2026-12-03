@@ -149,6 +149,9 @@ button:disabled { opacity: .55; cursor: not-allowed; }
 
 /* ---------- 名单小卡片 / 状态文字 ---------- */
 .group-chip { border-color: var(--vl-line-soft) !important; border-radius: 10px !important; background: #fafbfc; }
+.wb-howto { width: 100%; border-collapse: collapse; font-size: 13.5px; line-height: 1.7; border: 1px solid var(--vl-line-soft); border-radius: 10px; overflow: hidden; }
+.wb-howto th, .wb-howto td { text-align: left; vertical-align: top; padding: 8px 12px; border-bottom: 1px solid var(--vl-line-soft); }
+.wb-howto td:nth-child(2) { color: #078a45 !important; font-family: var(--vl-font); }
 .duty-status { color: var(--vl-accent-soft) !important; }
 .duty-status.error { color: var(--vl-danger) !important; }
 
@@ -4969,10 +4972,39 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
                         </div>
                         <small>
                             名单里的人<b>私聊这个微信</b>说的话，会直接交给 WorkBuddy 专家去做，做完把答复和文件发回给他（需要先打开上面的开关）。<br>
-                            点名专家：开头写「<b>找跟单文员：</b>把今天的订单整理一下」，之后他说的话都默认找这位专家；没点名就用上面选的默认专家。<br>
-                            专家记得上下文，可以接着说「再改一下」；说「<b>换个话题</b>」「<b>新任务</b>」或「<b>退出</b>」就不找刚才的专家了，回到默认专家、从头开始（「跟单文员，新任务」= 还找它，只是从头开始），说「<b>专家列表</b>」看能找谁。发来的文件和图片会一起交给专家。<br>
                             名字要和机器人看到的一致：<b>你给他设了备注就是备注名</b>。
                         </small>
+                    </div>
+
+                    <h3>微信里怎么说（发给同事看的用法）</h3>
+                    <div class="form-group">
+                        <table class="wb-howto">
+                            <thead><tr><th style="width:24%">想做什么</th><th style="width:36%">在微信里发</th><th>效果</th></tr></thead>
+                            <tbody>
+                                <tr><td>找某位专家做事</td>
+                                    <td>跟单文员，把今天的订单整理一下<br>找跟单文员：……<br>@跟单文员 ……</td>
+                                    <td>交给这位专家，<b>之后的话都默认找它</b>。名字必须写在<b>最前面</b>，后面要有逗号、冒号或空格隔开。</td></tr>
+                                <tr><td>接着上次的事说</td>
+                                    <td>再改一下，第二行数量改成 5</td>
+                                    <td>直接说就行，专家记得前面聊过什么。</td></tr>
+                                <tr><td>清空对话，<b>还找同一位专家</b></td>
+                                    <td>跟单文员，新任务<br>跟单文员，重新开始</td>
+                                    <td>这位专家忘掉之前聊的，从头开始，接下来还是它做。</td></tr>
+                                <tr><td>清空对话，<b>不找刚才的专家了</b></td>
+                                    <td>换个话题 / 新任务 / 重新开始 / 新对话<br>退出 / 退出专家 / 不找专家了 / 用默认</td>
+                                    <td>整句<b>只写这几个字</b>。所有对话清掉，回到上面选的默认专家（没选默认 = 普通 WorkBuddy）。</td></tr>
+                                <tr><td>换一位专家（不清空）</td>
+                                    <td>会议纪要助手，帮我整理今天的会</td>
+                                    <td>换成新专家；原来那位的对话还留着，以后点回它还记得。</td></tr>
+                                <tr><td>看能找哪些专家</td>
+                                    <td>专家列表</td>
+                                    <td>机器人列出上面勾选的专家，并标出现在找的是哪位。</td></tr>
+                                <tr><td>交文件、图片</td>
+                                    <td>先发文件，再说要做什么</td>
+                                    <td>文件会和下一句话一起交给专家。两条之间别隔太久，超过名单里设的「等 N 秒」会被拆成两件事。</td></tr>
+                            </tbody>
+                        </table>
+                        <small>专家做得快（15 秒内）就直接回结果；慢的话先回一句「好的，稍等」之类，做完再发结果和文件。</small>
                     </div>
 
                     <h3>查看对话（调试）</h3>
