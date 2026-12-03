@@ -62,6 +62,10 @@
 - 坑（v2026.12.2.2 修）：图片/表情消息的文字内容是空的，bot.py 会打「消息内容为空，已忽略」直接丢掉 → `annotate_incoming` 给客户的空消息补 `[图片]` 等占位。
 - 坑（同上）：`real_sender_id` 是分片内编号，新客户刚说一句时窗口里没有「我」的证据，会退回 `sender_id==2`，把客户的话标成「我」。私聊判「我」统一用 `wxbot.private_self_ids`（看最近 400 条的 status 证据；我一条没发过就谁都不是我）。
 
+## 语音等转写 + 同事图片转客户（2026-12-03 用户要求，v2026.12.3.10）
+- 语音：`assistant/voice.wait_transcript` 每秒读一次 `voice_text()`，转好就走，最多 `VOICE_TRANSCRIPT_WAIT_SECONDS`（30）。领导/工作同事的语音在 `annotate_incoming` 先换成占位「[语音待转文字:N]」，`_run_batch` 里 `_resolve_voices` 再等（不卡监听线程）；转给值班同事时 `_format_items` 只对 30 秒内的新语音等。
+- 反向转发：同事（RELAYER、领导、也是值班同事的工作同事）发「#编号 …」/引用转发 → `annotate_incoming` 立刻记下编号（`_relay_cursor`），之后 `MEDIA_RELAY_WINDOW_SECONDS`（120）秒内发的 image/file/video 进每人一条队列（`_media_relay_worker`），等这批「#编号」文字转完（`_relay_inflight`，最多 60 秒）再 `desk.relay_media` 发给客户/群（群里只发文件不额外 @，@ 靠前面那句文字）；原件用 `BotMessenger.media_file`（`DownloadItemMedia`）取，没下载好重试 10 秒。纯值班同事没编号可跟 → 提醒「请先回#编号」。只写「#3」不再报错（静默，等图片）。⏳ 未实机测。
+
 ## 客户应答时间（2026-12-01 用户要求）
 - 用户要求：客户发消息后 **25 秒内**回"请稍等"，在 10～25 秒之间随机。
 - 以前是"等客户打完字（10 秒）+ 随机 3～10 秒 + 打字时间"，约 15～24 秒；新客户还要加最多 15 秒的扫描间隔，会超过 25 秒。

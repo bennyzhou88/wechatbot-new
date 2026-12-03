@@ -828,6 +828,78 @@ def test_work_colleague_routed_to_workbuddy(tmp_path, monkeypatch):
     integration._S = None
 
 
+def test_voice_waits_until_transcribed():
+    from assistant.voice import wait_transcript
+    settings.configure(overrides={'VOICE_TRANSCRIPT_WAIT_SECONDS': 30})
+    t = [0.0]
+    answers = iter(['', '', '帮我整理订单'])
+    msg = types.SimpleNamespace(voice_text=lambda: next(answers))
+    slept = []
+
+    def sleep(s):
+        slept.append(s)
+        t[0] += s
+    assert wait_transcript(msg, sleep=sleep, clock=lambda: t[0]) == '帮我整理订单'
+    assert len(slept) == 2                               # 转好就走
+    t[0] = 0.0
+    never = types.SimpleNamespace(voice_text=lambda: '')
+    assert wait_transcript(never, sleep=sleep, clock=lambda: t[0]) == ''
+    assert t[0] == 30                                    # 最多等 30 秒
+
+
+def test_worker_voice_resolved_before_task(tmp_path, monkeypatch):
+    from assistant import colleague
+    got = []
+    monkeypatch.setattr(colleague.ColleagueDesk, 'handle', lambda self, who, msgs: got.append(msgs))
+    integration, wx, _ = _setup_integration(tmp_path, monkeypatch, {'WORK_COLLEAGUE_LIST': ['小李']})
+    monkeypatch.setattr(integration, 'wait_transcript', lambda msg: '帮我整理今天的订单')
+    voice = types.SimpleNamespace(type='voice', voice_text=lambda: '')
+    token = integration.annotate_incoming(voice, '小李', '[语音消息]: （音频不可用）')
+    assert token.startswith('[语音待转文字:')
+    ready = types.SimpleNamespace(type='voice', voice_text=lambda: '已经转好的')
+    assert integration.annotate_incoming(ready, '小李', 'x') == '[语音] 已经转好的'
+    before = set(threading.enumerate())
+    integration.handle_batch('小李', [f'[2026-12-03 10:00:00] {token}'])
+    _join_new_threads(before)
+    assert got == [['[2026-12-03 10:00:00] [语音] 帮我整理今天的订单']]
+    integration._S = None
+
+
+def _wait_until(cond, seconds=8):
+    end = time.time() + seconds
+    while time.time() < end and not cond():
+        time.sleep(0.05)
+    return cond()
+
+
+def test_colleague_media_follows_last_ticket(tmp_path, monkeypatch):
+    integration, wx, _ = _setup_integration(tmp_path, monkeypatch,
+                                            {'CUSTOMER_FORWARD_TARGET': '同事甲', 'LEADER_LIST': []})
+    pic = tmp_path / '报价.jpg'
+    pic.write_bytes(b'jpg')
+    wx.DownloadItemMedia = lambda who, item, save_dir=None: str(pic)
+    integration._on_new_chat('wxid_c', '客户C', False)          # 客户C = #1
+    wx.sent.clear()
+    # 没回编号就发图：不转，提醒同事
+    img = types.SimpleNamespace(type='image', local_id=9)
+    assert integration.annotate_incoming(img, '同事甲', '') == ''
+    assert wx.sent and wx.sent[-1][0] == '同事甲' and '#编号' in wx.sent[-1][1]
+    wx.sent.clear()
+    # 先回「#1 …」，紧接着发图：图跟着 #1 转给客户C，而且排在文字后面
+    integration.annotate_incoming(types.SimpleNamespace(type='text'), '同事甲', '#1 报价单如下')
+    assert integration.annotate_incoming(img, '同事甲', '') == ''
+    before = set(threading.enumerate()) - {t for t in threading.enumerate() if t.name == 'media-relay'}
+    integration.handle_batch('同事甲', ['#1 报价单如下'])
+    assert _wait_until(lambda: ('客户C', str(pic)) in wx.sent)
+    assert wx.sent.index(('客户C', '报价单如下')) < wx.sent.index(('客户C', str(pic)))
+    # 超过 2 分钟：不再跟着转
+    integration._relay_cursor['同事甲'] = (1, time.time() - 121)
+    wx.sent.clear()
+    assert integration.annotate_incoming(img, '同事甲', '') == ''
+    assert ('客户C', str(pic)) not in wx.sent and '#编号' in wx.sent[-1][1]
+    integration._S = None
+
+
 def test_workbuddy_runs_one_task_at_a_time(tmp_path, monkeypatch):
     started, release, running, peak = threading.Event(), threading.Event(), [0], [0]
 

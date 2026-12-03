@@ -107,7 +107,8 @@ class CustomerDesk:
             return False, f'找不到客户 #{ticket}，请核对编号。'
         text = (text or '').strip()
         if not text:
-            return False, f'#{ticket} 后面没有内容，没有转发。'
+            # 只写了「#3」：后面的图片/文件跟着这个编号转（见 relay_media），这里什么都不发
+            return True, ''
         if GROUP_SEP in who:
             group, cust = who.split(GROUP_SEP, 1)
             ok = self.m.send_text(group, text, at=cust or None)
@@ -123,6 +124,26 @@ class CustomerDesk:
             return False, f'转给 {who}（#{ticket}）失败，请人工处理。'
         self._remember(who, '我', text)
         return True, f'已转给 {who}（#{ticket}）'
+
+    def relay_media(self, ticket, path):
+        """同事发的图片/文件/视频转给客户（跟着同事上一条「#编号」）。返回 (成功?, 说明)。"""
+        who = self.customer_of(ticket)
+        if not who:
+            return False, f'找不到客户 #{ticket}，图片/文件没有转。'
+        name = os.path.basename(path)
+        if GROUP_SEP in who:
+            group, cust = who.split(GROUP_SEP, 1)
+            ok = self.m.send_file(group, path)
+            if ok is False:
+                return False, f'{name} 转到群「{group}」（#{ticket}）失败，请人工处理。'
+            return True, f'{name} 已转到群「{group}」（#{ticket}）'
+        with self._lock:
+            self._state['last_human'][who] = self.clock()
+            self._save()
+        ok = self.m.send_file(who, path)
+        if ok is False:
+            return False, f'{name} 转给 {who}（#{ticket}）失败，请人工处理。'
+        return True, f'{name} 已转给 {who}（#{ticket}）'
 
     def _save(self):
         try:
@@ -511,7 +532,12 @@ class CustomerDesk:
                 title = re.sub(r'^\[(卡片|链接)\]\s*', '', text)
                 content = f"[链接] {title} {it.get('url', '')}".strip()
             elif kind == 'voice':
-                # 微信设置了语音自动转文字时，底层会把转出来的文字放在 text 里
+                # 微信设置了语音自动转文字时，底层会把转出来的文字放在 text 里。
+                # 刚收到的语音可能还没转好：等一会（转好就走，最多 VOICE_TRANSCRIPT_WAIT_SECONDS 秒）
+                if not text and it.get('_msg') is not None and \
+                        self.clock() - (it.get('time') or 0) < settings.get_float('VOICE_TRANSCRIPT_WAIT_SECONDS'):
+                    from .voice import wait_transcript
+                    text = wait_transcript(it['_msg'])
                 content = f'[语音] {text}' if text else '[语音，没有转文字，请到电脑微信里听]'
             else:
                 content = text

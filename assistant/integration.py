@@ -17,6 +17,7 @@ from .discovery import SessionWatcher
 from .group import GroupDesk, group_matches
 from .humanize import remove_banned_emojis
 from .media_reader import read_media
+from .voice import voice_line, wait_transcript
 
 log = logging.getLogger('assistant')
 
@@ -519,7 +520,24 @@ def annotate_incoming(msg, who, content):
         else:
             deliver(content)
         return content
-    if enabled() and role_of(who) == roles.WORKER and getattr(msg, 'type', '') in ('file', 'image'):
+    if not enabled():
+        return content
+    r = role_of(who)
+    mtype = getattr(msg, 'type', '')
+    if _can_relay(who, r):
+        if parse_relay(content or ''):
+            _note_relay_text(who, content)          # 记下编号：接下来的图片/文件跟着它转
+        elif mtype in _RELAY_MEDIA:
+            if _active_ticket(who):
+                _queue_media_relay(who, msg)
+                return ''                           # 原件转给客户了，这条不再进队列
+            if r == RELAYER:
+                _S.m.send_text(who, '这个不知道要转给哪位客户，请先回「#编号」（或引用那条转发回复一句），'
+                                    '再在 2 分钟内发图片/文件。')
+                return ''
+    if mtype == 'voice' and r in (roles.LEADER, roles.WORKER):
+        return _voice_placeholder(msg)
+    if r == roles.WORKER and mtype in ('file', 'image'):
         return _worker_attachment(msg, who, content)
     if not enabled() or role_of(who) != roles.LEADER or getattr(msg, 'type', '') != 'file':
         return content
@@ -548,6 +566,113 @@ def annotate_incoming(msg, who, content):
 
 
 _pending_files = set()
+
+# ---------------------------------------------------------------- 语音：等微信转好文字再交给智能体/专家
+_VOICE_TOKEN = re.compile(r'\[语音待转文字:(\d+)\]')
+_voice_pending = {}
+_voice_seq = [0]
+_voice_lock = threading.Lock()
+
+
+def _voice_placeholder(msg):
+    """领导/工作同事的语音：已经转好就直接用文字；还没转好先占个位，处理这批消息时再等（最多 30 秒）。"""
+    try:
+        text = (msg.voice_text() or '').strip()
+    except Exception:
+        text = ''
+    if text:
+        return voice_line(text)
+    with _voice_lock:
+        _voice_seq[0] += 1
+        n = _voice_seq[0]
+        _voice_pending[n] = msg
+    return f'[语音待转文字:{n}]'
+
+
+def _resolve_voices(messages):
+    def sub(m):
+        with _voice_lock:
+            msg = _voice_pending.pop(int(m.group(1)), None)
+        return voice_line(wait_transcript(msg) if msg is not None else '')
+    return [_VOICE_TOKEN.sub(sub, x) if isinstance(x, str) else x for x in messages]
+
+
+# ---------------------------------------------------------------- 同事发的图片/文件转给客户
+# 规则（2026-12-03 用户定的）：同事先回「#编号 …」或引用转发回复，之后 2 分钟内发的图片/文件/视频
+# 都转给这位客户；没有编号可跟的不转，提醒同事先回编号。
+_RELAY_MEDIA = ('image', 'file', 'video')
+_relay_cv = threading.Condition()
+_relay_cursor = {}       # 同事 -> (编号, 时间)
+_relay_inflight = {}     # 同事 -> 还没发出去的「#编号」文字条数（图片要排在文字后面发）
+_media_queues = {}       # 同事 -> queue.Queue
+
+
+def _can_relay(who, r):
+    return r in (roles.LEADER, RELAYER) or (r == roles.WORKER and _is_colleague(who))
+
+
+def _note_relay_text(who, content):
+    ticket = parse_relay(content)[0]
+    with _relay_cv:
+        _relay_cursor[who] = (ticket, time.time())
+        _relay_inflight[who] = _relay_inflight.get(who, 0) + 1
+
+
+def _relay_text_done(who, n):
+    with _relay_cv:
+        _relay_inflight[who] = max(0, _relay_inflight.get(who, 0) - n)
+        _relay_cv.notify_all()
+
+
+def _active_ticket(who):
+    with _relay_cv:
+        cur = _relay_cursor.get(who)
+    if cur and time.time() - cur[1] <= settings.get_float('MEDIA_RELAY_WINDOW_SECONDS'):
+        return cur[0]
+    return None
+
+
+def _queue_media_relay(who, msg):
+    import queue
+    ticket = _active_ticket(who)
+    with _relay_cv:
+        q = _media_queues.get(who)
+        new = q is None
+        if new:
+            q = _media_queues[who] = queue.Queue()
+    q.put((ticket, msg))
+    if new:
+        threading.Thread(target=_media_relay_worker, args=(who, q), name='media-relay', daemon=True).start()
+
+
+def _fetch_media(who, msg, tries=10):
+    item = {'kind': getattr(msg, 'type', ''), 'local_id': getattr(msg, 'local_id', None), '_msg': msg}
+    for i in range(tries):
+        path = _S.m.media_file(who, item)
+        if path and os.path.exists(path):
+            return path
+        time.sleep(1)                     # 微信可能还在下载
+    return None
+
+
+def _media_relay_worker(who, q):
+    """一个同事一条队列，按发的顺序转；先等前面的「#编号」文字转出去，图片再跟上。"""
+    while True:
+        ticket, msg = q.get()
+        try:
+            with _relay_cv:
+                _relay_cv.wait_for(lambda: _relay_inflight.get(who, 0) == 0, timeout=60)
+            label = {'image': '图片', 'file': '文件', 'video': '视频'}.get(getattr(msg, 'type', ''), '文件')
+            path = _fetch_media(who, msg)
+            if not path:
+                _S.m.send_text(who, f'#{ticket} 的{label}本地还没下载好，没有转过去。请在电脑微信里点开它，再发一次。')
+                continue
+            ok, note = _S.desk.relay_media(ticket, path)
+            log.info('[助理] 同事 %s 的%s：%s', who, label, note)
+            if not ok:
+                _S.m.send_text(who, note)
+        except Exception as e:
+            log.error('[助理] 转同事 %s 的图片/文件出错：%s', who, e, exc_info=True)
 
 
 def _worker_attachment(msg, who, content):
@@ -612,6 +737,7 @@ def _run_batch(who, r, messages):
         except Exception as e:
             log.error('[助理] 客服处理 %s 失败：%s', who, e, exc_info=True)
         return
+    messages = _resolve_voices(messages)   # 语音：等微信转好文字（最多 30 秒）
     if r == roles.WORKER:
         rest = messages
         if _is_colleague(who):                 # 也是值班同事：「#编号 回复」照样转给客户
@@ -653,14 +779,17 @@ def _run_batch(who, r, messages):
 
 def _do_relays(who, relays):
     results = []
-    for ticket, text in relays:
-        try:
-            ok, note = _S.desk.relay(ticket, text)
-        except Exception as e:
-            ok, note = False, f'转给 #{ticket} 出错：{e}'
-        log.info('[助理] 转发答复 #%s：%s', ticket, note)
-        if not ok:
-            results.append(note)
+    try:
+        for ticket, text in relays:
+            try:
+                ok, note = _S.desk.relay(ticket, text)
+            except Exception as e:
+                ok, note = False, f'转给 #{ticket} 出错：{e}'
+            log.info('[助理] 转发答复 #%s：%s', ticket, note or '（只有编号，后面的图片/文件跟着转）')
+            if not ok:
+                results.append(note)
+    finally:
+        _relay_text_done(who, len(relays))     # 排在后面的图片/文件可以发了
     # 成功的不回执（用户 2026-12-03 要求，少发程序味的消息，结果看日志）；失败的一定要告诉同事
     if results:
         _S.m.send_text(who, '\n'.join(results))

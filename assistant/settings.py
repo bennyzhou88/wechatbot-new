@@ -40,6 +40,10 @@ DEFAULTS = {
     'CUSTOMER_FORWARD_HISTORY_DAYS': 5,
     # 一次最多把多少张图片/文件原件转给同事（再多的只写文字说明）
     'CUSTOMER_FORWARD_MAX_MEDIA': 9,
+    # 收到语音后最多等几秒让微信转出文字（转好就走，不会白等）
+    'VOICE_TRANSCRIPT_WAIT_SECONDS': 30,
+    # 同事回了「#编号 …」（或引用转发回复）之后，这么多秒内发的图片/文件/视频都转给这位客户
+    'MEDIA_RELAY_WINDOW_SECONDS': 120,
     # 群客户转给值班同事时，第一次附带的群聊天记录最多几条（只留最近的）
     'GROUP_FORWARD_HISTORY_MAX_LINES': 150,
     # 转发记录的时间同时标上海和悉尼（[12-02 11:00 SHA | 14:00 SYD]），关掉就只标电脑本地时间
