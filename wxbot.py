@@ -898,7 +898,8 @@ class WxMessage:
 
     @staticmethod
     def _extract_prefix_sender(content):
-        m = re.match(r"^(wxid_[^\s:\n]+|gh_[^\s:\n]+|\d{6,}):\n", content)
+        # 企业微信成员在群里的正文前缀是「数字@openim:\n」
+        m = re.match(r"^(wxid_[^\s:\n]+|gh_[^\s:\n]+|[\w.-]+@openim|\d{6,}):\n", content)
         return m.group(1) if m else None
 
     def _resolve_sender_wxid(self, row, prefix):
@@ -1592,11 +1593,12 @@ class WeChat(_BaseWeChat):
         return self._as_session_username(nickname or "")
 
     def GetRecentItems(self, who, since_ts=0, limit=300):
-        """读某个私聊 ``since_ts``（时间戳）之后的消息，按时间先后返回结构化列表（纯读库）。
+        """读某个私聊或群 ``since_ts``（时间戳）之后的消息，按时间先后返回结构化列表（纯读库）。
 
         每项：{'time': 时间戳, 'self': 是否账号自己发的, 'kind': text/image/video/voice/
         emotion/link/file/quote/merge/location…, 'text': 可读文字, 'url': 链接地址,
-        'file_name': 文件名, 'local_id': 消息编号}。系统消息、撤回消息不返回。
+        'file_name': 文件名, 'local_id': 消息编号, 'sender': 群里说话人的名字（私聊为空）}。
+        系统消息、撤回消息不返回。
         """
         import types as _types
         uname = self._as_session_username(who)
@@ -1607,8 +1609,10 @@ class WeChat(_BaseWeChat):
         except Exception as e:
             wxlog.warning("读取聊天记录失败 (%s): %s" % (who, e))
             return []
-        # 判「我」用时间过滤之前的整段记录，见 private_self_ids
-        self_ids = private_self_ids(self._db, uname, rows)
+        # 判「我」用时间过滤之前的整段记录，见 private_self_ids；群聊用 resolve_self_ids
+        is_group = uname.endswith("@chatroom")
+        self_ids = (resolve_self_ids(self._db, uname, rows) if is_group
+                    else private_self_ids(self._db, uname, rows))
         rows = [r for r in rows if _as_int(r.get("create_time")) > _as_int(since_ts)]
         rows.sort(key=lambda r: (_as_int(r.get("sort_seq")), _as_int(r.get("local_id"))))
         self_wxid = ""
@@ -1637,6 +1641,9 @@ class WeChat(_BaseWeChat):
                 "url": m.get_url() or "",
                 "file_name": m.file_name() if m.type == "file" else "",
                 "local_id": m.local_id,
+                # 群聊里是谁说的（备注优先）；私聊里就是对方的名字
+                "sender": m.sender if is_group else "",
+                "sender_wxid": m.sender_wxid if is_group else "",
                 "_msg": m,
             })
         return items

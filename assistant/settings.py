@@ -40,6 +40,8 @@ DEFAULTS = {
     'CUSTOMER_FORWARD_HISTORY_DAYS': 5,
     # 一次最多把多少张图片/文件原件转给同事（再多的只写文字说明）
     'CUSTOMER_FORWARD_MAX_MEDIA': 9,
+    # 群客户转给值班同事时，第一次附带的群聊天记录最多几条（只留最近的）
+    'GROUP_FORWARD_HISTORY_MAX_LINES': 150,
     # 转发记录的时间同时标上海和悉尼（[12-02 11:00 SHA | 14:00 SYD]），关掉就只标电脑本地时间
     'CUSTOMER_FORWARD_DUAL_TIME': True,
     # 应答方式：'ai' = 用 AI 按客户说的内容回一句（提示词在 prompts/客服应答.md）；

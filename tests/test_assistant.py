@@ -952,6 +952,55 @@ def test_vision_url_and_group_image_forwarded(tmp_path):
     assert m.sent[2] == ('美杜莎Heidi', 'file', 'C:/m/1.jpg')
 
 
+class GroupHistoryMessenger(GroupMessenger):
+    def __init__(self, items):
+        super().__init__()
+        self.items = items
+
+    def recent_items(self, who, since_ts=0):
+        return [i for i in self.items if i['time'] > since_ts]
+
+    def media_file(self, who, item):
+        return f"C:/g/{item['local_id']}.jpg"
+
+
+def test_group_forward_first_round_includes_5_days_of_whole_group(tmp_path):
+    clock = Clock(t=1_800_000_000.0)
+    day, t = 86400, clock.t
+    items = [
+        {'time': t - 6 * day, 'self': False, 'kind': 'text', 'text': '太早了', 'sender': '王五', 'local_id': 1},
+        {'time': t - 2 * day, 'self': False, 'kind': 'text', 'text': '上次的奶粉到了吗', 'sender': '王五', 'local_id': 2},
+        {'time': t - 2 * day + 60, 'self': False, 'kind': 'text', 'text': '明天到', 'sender': '小王', 'local_id': 3},
+        {'time': t - 2 * day + 90, 'self': True, 'kind': 'text', 'text': '你好，在的', 'local_id': 4},
+        {'time': t - 2 * day + 99, 'self': True, 'kind': 'text', 'text': '我帮你查了已发货', 'local_id': 5},
+        {'time': t - 100, 'self': False, 'kind': 'image', 'text': '', 'sender': '旧图', 'local_id': 6},
+        {'time': t - 40, 'self': False, 'kind': 'text', 'text': '这个什么价？', 'sender': '张三', 'local_id': 7},
+        {'time': t - 35, 'self': False, 'kind': 'image', 'text': '', 'sender': '张三', 'local_id': 8},
+    ]
+    m = GroupHistoryMessenger(items)
+    settings.configure(overrides={'CUSTOMER_FORWARD_TARGET': '美杜莎Heidi', 'CUSTOMER_FORWARD_DUAL_TIME': False,
+                                  'CUSTOMER_AI_FALLBACK_MESSAGE': '你好，在的', 'CUSTOMER_ACK_MODE': 'ai',
+                                  'CUSTOMER_FORWARD_MAX_MEDIA': 1})
+    desk = CustomerDesk(m, clock=clock, sleeper=lambda s: None,
+                        state_path=str(tmp_path / 'state.json'), scheduler=_now_scheduler)
+    desk.forward_group('EWE群', '张三', ['这个什么价？', '[图片]'], t - 40)
+    who, note, _ = m.sent[0]
+    assert who == '美杜莎Heidi' and note.startswith('【#1 群客户：张三｜群：EWE群】')
+    assert '太早了' not in note                                     # 5 天以前的不带
+    assert '王五：上次的奶粉到了吗' in note and '小王：明天到' in note  # 全群的人都带
+    assert '我：我帮你查了已发货' in note and '你好，在的' not in note  # 固定应答语不带
+    assert '旧图：[图片，太多了没转' in note                          # 原件名额留给最新的
+    assert '张三：[图片 ①，见下方]' in note
+    assert m.sent[1] == ('美杜莎Heidi', 'file', 'C:/g/8.jpg')
+    # 之后只转新消息
+    clock.t += 60
+    items.append({'time': clock.t - 5, 'self': True, 'kind': 'text', 'text': '稍等', 'local_id': 9})
+    items.append({'time': clock.t - 3, 'self': False, 'kind': 'text', 'text': '还有别的颜色吗', 'sender': '张三', 'local_id': 10})
+    desk.forward_group('EWE群', '张三', ['还有别的颜色吗'], clock.t - 3)
+    note2 = m.sent[-1][1]
+    assert note2.splitlines()[1:] == [f"[{time.strftime('%m-%d %H:%M', time.localtime(clock.t - 3))}] 张三：还有别的颜色吗"]
+
+
 def test_emoji_caption_from_message_xml(monkeypatch):
     from assistant import media_reader
     # 两种存法（本机真实数据的格式）：emojiattr = {1: 文字}；desc = {1: {1: 'default', 2: 文字}}

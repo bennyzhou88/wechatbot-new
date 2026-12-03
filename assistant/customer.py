@@ -381,11 +381,26 @@ class CustomerDesk:
         if target == group:
             return False
         tid, first = self.ticket_for(f'{group}{GROUP_SEP}{customer}')
+        header = f'【#{tid} 群客户：{customer}｜群：{group}】'
+        # 和私聊一样（2026-12-03 用户要求）：这个群这一轮第一次转，附上 N 天内全群所有人的聊天记录；
+        # 之后只转上次转发以来的新消息（机器人/账号自己发的不再重复）
+        lines, files = self._group_items(group)
+        if lines:
+            ok = self.m.send_text(target, '\n'.join([header] + lines))
+            if ok is False:
+                log.warning('[助理] 群「%s」客户 %s 的消息转给 %s 失败', group, customer, target)
+            else:
+                log.info('[助理] 群「%s」客户 %s 的消息已转给值班同事 %s（#%s，%d 行）',
+                         group, customer, target, tid, len(lines))
+                for path in files:
+                    self.m.send_file(target, path)
+            return ok
+        # 读不到群记录（老版本底层库/读库出错）：只转客户这一批话
         if first_ts and settings.get('CUSTOMER_FORWARD_DUAL_TIME'):
             stamp = dual_stamp(first_ts)
         else:
             stamp = time.strftime('%m-%d %H:%M', time.localtime(first_ts or self.clock()))
-        lines = [f'【#{tid} 群客户：{customer}｜群：{group}】']
+        lines = [header]
         # 图片/文件原件：文字里标「[图片 ①，见下方]」，转完文字再按顺序发原件
         media = list(media or [])
         files = []
@@ -411,29 +426,82 @@ class CustomerDesk:
             log.info('[助理] 群「%s」客户 %s 的消息已转给值班同事 %s（#%s）', group, customer, target, tid)
             for path in files:
                 self.m.send_file(target, path)
+        with self._lock:
+            self._state['last_forward'][group + GROUP_SEP] = self.clock()
+            self._save()
         return ok
 
-    def _format_items(self, who, items):
+    def _group_items(self, group):
+        """群转发要带的记录：(行列表, 原件路径列表)。读不到返回 ([], [])。
+
+        * 这个群 N 天内没转过（N = CUSTOMER_FORWARD_HISTORY_DAYS）：N 天内全群所有人的话，
+          账号自己发的也带（机器人回过什么、员工用这个号回过什么，同事都要知道），固定应答语除外；
+        * 转过：只带上次转发之后别人新说的话。
+        * 太长时只留最近 GROUP_FORWARD_HISTORY_MAX_LINES 条。
+        """
+        getter = getattr(self.m, 'recent_items', None)
+        if not getter:
+            return [], []
+        key = group + GROUP_SEP
+        now = self.clock()
+        days = max(0.0, settings.get_float('CUSTOMER_FORWARD_HISTORY_DAYS'))
+        window_start = now - days * 86400
+        last = float(self._state['last_forward'].get(key, 0) or 0)
+        fresh_round = last < window_start
+        items = getter(group, since_ts=window_start if fresh_round else last)
+        if not items:
+            return [], []
+        if fresh_round:
+            items = [i for i in items if not (i['self'] and self._is_bot_text(i.get('text', '')))]
+        else:
+            items = [i for i in items if not i['self']]
+        if not items:
+            return [], []
+        cap = int(settings.get_float('GROUP_FORWARD_HISTORY_MAX_LINES'))
+        dropped = 0
+        if cap > 0 and len(items) > cap:
+            dropped = len(items) - cap
+            items = items[-cap:]
+        lines, media = self._format_items(group, items, group_chat=True)
+        if dropped:
+            lines.insert(0, f'（更早的 {dropped} 条省略）')
+        with self._lock:
+            self._state['last_forward'][key] = max(i['time'] for i in items) or now
+            self._save()
+        return lines, media
+
+    def _format_items(self, who, items, group_chat=False):
         max_media = int(settings.get_float('CUSTOMER_FORWARD_MAX_MEDIA'))
         circled = '①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳'
         names = {'image': '图片', 'video': '视频', 'file': '文件', 'emotion': '表情'}
         lines, media = [], []
         fetch = getattr(self.m, 'media_file', None)
-        for it in items:
+        allowed = None
+        if group_chat:
+            # 群里记录长、图多：原件名额留给最近的几张（客户刚发的那张一定要到），表情不转原件
+            idx = [k for k, it in enumerate(items) if it.get('kind') in ('image', 'video', 'file')]
+            allowed = set(idx[-max_media:]) if max_media > 0 else set()
+        for k, it in enumerate(items):
             kind = it.get('kind')
             text = it.get('text') or ''
-            if kind in names:
+            if group_chat and kind == 'emotion':
+                cap = _emoji_caption_of(it)
+                content = f'[表情：{cap}]' if cap else '[表情]'
+            elif kind in names:
                 label = names[kind]
                 if kind == 'file' and it.get('file_name'):
                     label += ' ' + it['file_name']
                 path = None
-                if fetch and len(media) < max_media:
+                if allowed is not None:
+                    if fetch and k in allowed:
+                        path = fetch(who, it)
+                elif fetch and len(media) < max_media:
                     path = fetch(who, it)
                 if path:
                     media.append(path)
                     n = len(media)
                     content = f"[{label} {circled[n - 1] if n <= len(circled) else n}，见下方]"
-                elif len(media) >= max_media:
+                elif (k not in allowed) if allowed is not None else len(media) >= max_media:
                     content = f"[{label}，太多了没转，请到电脑微信里看]"
                 elif kind == 'emotion':
                     content = '[表情]'
@@ -456,6 +524,23 @@ class CustomerDesk:
                 stamp = dual_stamp(ts)       # 我在上海、领导在悉尼：两个时间都标
             else:
                 stamp = time.strftime('%m-%d %H:%M', time.localtime(ts))
-            speaker = '我' if it.get('self') else who
+            if it.get('self'):
+                speaker = '我'
+            elif group_chat:
+                speaker = it.get('sender') or '群成员'
+            else:
+                speaker = who
             lines.append(f"[{stamp}] {speaker}：{content}")
         return lines, media
+
+
+def _emoji_caption_of(item):
+    """群记录里的表情：取表情自带的文字（没有返回 ''）。"""
+    m = item.get('_msg')
+    if m is None:
+        return ''
+    try:
+        from .media_reader import _emoji_xml, emoji_caption
+        return emoji_caption(_emoji_xml(m)) or ''
+    except Exception:
+        return ''
