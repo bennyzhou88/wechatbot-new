@@ -16,6 +16,7 @@ from .customer import CustomerDesk, strip_timestamp
 from .discovery import SessionWatcher
 from .group import GroupDesk, group_matches
 from .humanize import remove_banned_emojis
+from .media_reader import read_message as read_media_message
 
 log = logging.getLogger('assistant')
 
@@ -417,14 +418,43 @@ def on_group_message(msg, who, sender, content):
     """群里别人发的消息。属于「群消息回复」管的群就由这里处理，返回 True（bot 不再走原来的群聊逻辑）。"""
     if not enabled() or not group_matches(who):
         return False
+    sender_id = getattr(msg, 'sender_wxid', '') or ''
     if not (content or '').strip():
         content = _MEDIA_PLACEHOLDER.get(getattr(msg, 'type', ''), '[消息]')
-    try:
-        _S.group.on_message(who, sender, content,
-                            sender_id=getattr(msg, 'sender_wxid', '') or '')
-    except Exception as e:
-        log.warning('[助理] 处理群 %s 的消息失败：%s', who, e)
+
+    def deliver(text, lag=0.0):
+        try:
+            _S.group.on_message(who, sender, text, sender_id=sender_id, lag=lag)
+        except Exception as e:
+            log.warning('[助理] 处理群 %s 的消息失败：%s', who, e)
+
+    if getattr(msg, 'type', '') in _READABLE_MEDIA and not _S.group.is_staff_message(sender, sender_id):
+        # 图片/表情/文件：先看懂再交给群回复（识图要几秒，放到后台线程，不卡收消息）
+        _read_media_then(msg, content, deliver)
+    else:
+        deliver(content)
     return True
+
+
+_READABLE_MEDIA = ('image', 'emotion', 'file')
+
+
+def _read_media_then(msg, placeholder, deliver):
+    t0 = time.time()
+
+    def run():
+        text = None
+        try:
+            text = read_media_message(msg)
+        except Exception as e:
+            log.warning('[助理] 识别图片/表情失败：%s', e)
+        deliver(text or placeholder, time.time() - t0)
+    _run_async(run)
+
+
+def _run_async(fn):
+    """后台跑（测试里换成直接调用）。"""
+    threading.Thread(target=fn, name='media-reader', daemon=True).start()
 
 
 def on_self_message(who, text):
@@ -454,10 +484,17 @@ def annotate_incoming(msg, who, content):
             # 这一批就不会转给同事。补一个占位文字让它进队列；
             # 转发时按数据库里的原消息发原件，占位文字本身不会出现在转发里。
             content = _MEDIA_PLACEHOLDER.get(getattr(msg, 'type', ''), '[消息]')
-        try:
-            _S.desk.schedule_ack(who, text=content)
-        except Exception as e:
-            log.warning('[助理] 给 %s 排应答失败：%s', who, e)
+
+        def deliver(text, lag=0.0):
+            try:
+                _S.desk.schedule_ack(who, text=text, lag=lag)
+            except Exception as e:
+                log.warning('[助理] 给 %s 排应答失败：%s', who, e)
+
+        if getattr(msg, 'type', '') in _READABLE_MEDIA:
+            _read_media_then(msg, content, deliver)   # 先看懂图片/表情再按意思回
+        else:
+            deliver(content)
         return content
     if not enabled() or role_of(who) != roles.LEADER or getattr(msg, 'type', '') != 'file':
         return content

@@ -916,7 +916,8 @@ def test_group_reply_forwarded_to_duty_and_relayed_back_with_at(tmp_path):
     who, note, at = m.sent[1]
     assert who == '美杜莎Heidi' and at is None
     assert note.startswith('【#1 群客户：张三｜群：EWE群】')
-    assert '张三：这个还有货吗' in note and '机器人已先回：在的，我看一下～' in note
+    assert '张三：这个还有货吗' in note
+    assert '机器人' not in note and '引用' not in note
     # 同事引用转发回复 → 发回群里并 @ 张三
     ticket, text = parse_relay(f'[引用<{note.splitlines()[0]}>消息]: 有的，今天发货')
     ok, info = desk.relay(ticket, text)
@@ -924,6 +925,39 @@ def test_group_reply_forwarded_to_duty_and_relayed_back_with_at(tmp_path):
     # 没设值班同事：不转
     settings.configure(overrides={'CUSTOMER_FORWARD_TARGET': '', 'OWNER_NOTIFY_TARGET': ''})
     assert desk.forward_group('EWE群', '李四', ['在吗'], clock.t) is False
+
+
+def test_receipt_for_waybill_and_pdf(tmp_path, monkeypatch):
+    from assistant import media_reader
+    # PDF 文件、识图认出快递单 → 标记
+    pdf = types.SimpleNamespace(type='file', file_name=lambda: '运单.PDF')
+    assert media_reader.read_message(pdf) == '[PDF文件 运单.PDF]'
+    p = tmp_path / 'a.png'
+    p.write_bytes(b'x')
+    pic = types.SimpleNamespace(type='image', download=lambda: str(p))
+    monkeypatch.setattr(media_reader, 'describe_image', lambda path, kind: '快递单')
+    assert media_reader.read_message(pic) == '[快递单图片]'
+    monkeypatch.setattr(media_reader, 'describe_image', lambda path, kind: '打招呼（Hello）')
+    assert media_reader.read_message(types.SimpleNamespace(type='image', download=lambda: str(p))) \
+        == '[图片：打招呼（Hello）]'
+    # 群里：全是快递单/PDF → 只回「收到，谢谢」，不问 AI
+    clock = Clock()
+    m, gdesk, timers = _group_desk(clock)
+    gdesk.ack_writer = lambda ctx, new: 'AI 不该被调用'
+    gdesk.on_message('EWE群', '张三', '[快递单图片]')
+    gdesk.on_message('EWE群', '张三', '[PDF文件 运单.pdf]')
+    clock.t += 40
+    assert timers[0][1]() == 'receipt'
+    assert m.sent == [('EWE群', '收到，谢谢', '张三')]
+    # 快递单 + 提问：交给 AI
+    gdesk.on_message('EWE群', '王五', '[快递单图片]')
+    gdesk.on_message('EWE群', '王五', '这个到哪了')
+    clock.t += 40
+    assert timers[-1][1]() == 'ai_reply'
+    # 私聊同样
+    m2, desk = _desk(tmp_path, clock)
+    desk.schedule_ack('客户A', text='[PDF文件 发票.pdf]')
+    assert m2.sent[0][2] == '收到，谢谢'
 
 
 def test_group_ai_failure_uses_fallback_message():
@@ -1014,9 +1048,15 @@ def test_group_hook_in_integration(tmp_path, monkeypatch):
     integration, wx, names = _setup_integration(
         tmp_path, monkeypatch, cfg_extra={'GROUP_REPLY_PREFIXES': ['EWE'], 'GROUP_STAFF_LIST': ['小王']})
     integration._S.group.scheduler = lambda d, fn: None
+    monkeypatch.setattr(integration, '_run_async', lambda fn: fn())
     img = types.SimpleNamespace(type='image')
     assert integration.on_group_message(img, 'EWE 客服群', '张三', '') is True       # 图片不丢
     assert integration._S.group._pending[('EWE 客服群', '张三')]['texts'] == ['[图片]']
+    # 表情先识图：按意思交给 AI
+    monkeypatch.setattr(integration, 'read_media_message', lambda msg: '[表情：打招呼（Hello）]')
+    emo = types.SimpleNamespace(type='emotion')
+    integration.on_group_message(emo, 'EWE 客服群', '李四', '')
+    assert integration._S.group._pending[('EWE 客服群', '李四')]['texts'] == ['[表情：打招呼（Hello）]']
     assert integration.on_group_message(img, '别的群', '张三', '你好') is False      # 不管的群：原逻辑
     assert integration.bypass_legacy_features('EWE 客服群')                         # 不走陪聊功能
     # 会话列表里匹配前缀的群自动加监听

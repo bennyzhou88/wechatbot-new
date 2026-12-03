@@ -54,6 +54,15 @@ def fallback_messages():
     return settings.get_list('CUSTOMER_ACK_MESSAGES')
 
 
+def receipt_text(texts):
+    """客户这批全是快递单图片 / PDF 文件：只回「收到，谢谢」（CUSTOMER_RECEIPT_REPLY）。否则返回 ''。"""
+    from .media_reader import is_receipt, receipt_reply
+    texts = [t for t in (texts or []) if (t or '').strip()]
+    if texts and all(is_receipt(t) for t in texts):
+        return receipt_reply()
+    return ''
+
+
 def staff_names():
     names = set(settings.get_list('GROUP_STAFF_LIST'))
     names.update(settings.get_list('DUTY_COLLEAGUE_OPTIONS'))
@@ -120,18 +129,23 @@ class GroupDesk:
         return True
 
     # ------------------------------------------------------------ 收消息
-    def on_message(self, group, sender, text, sender_id=''):
+    def is_staff_message(self, sender, sender_id=''):
+        return self.is_staff((sender or '').strip()) or is_wecom_staff(sender_id)
+
+    def on_message(self, group, sender, text, sender_id='', lag=0.0):
         """群里别人发的一条消息。返回 'staff' / 'scheduled' / 'merged'。
 
         sender_id：发送人的微信内部 ID。勾选了「企业微信成员都算员工」时，
         ID 以 @openim 结尾（企业微信账号）的人自动算员工。
+        lag：这条消息实际到达后已经过了几秒（图片/表情要先识图），从等待时间里扣掉。
         """
         sender = (sender or '').strip()
-        if self.is_staff(sender) or is_wecom_staff(sender_id):
+        if self.is_staff_message(sender, sender_id):
             self._staff_spoke(group, sender, text)
             log.info('[助理] 群「%s」里员工 %s 说话了，这个群里等待中的客户消息不再自动回复', group, sender)
             return 'staff'
-        now = self.clock()
+        lag = max(0.0, float(lag or 0))
+        now = self.clock() - lag
         self._remember(group, sender or '客户', text)
         key = (group, sender)
         with self._lock:
@@ -141,7 +155,7 @@ class GroupDesk:
                 return 'merged'
             self._pending[key] = {'first': now, 'texts': [text]}
         # 设定秒数上下随机 5 秒（30 → 25～35 秒），显得不那么机械
-        wait = max(1.0, settings.get_float('GROUP_REPLY_WAIT_SECONDS') + self.rng.uniform(-5, 5))
+        wait = max(1.0, settings.get_float('GROUP_REPLY_WAIT_SECONDS') + self.rng.uniform(-5, 5) - lag)
         log.info('[助理] 群「%s」客户 %s 发来消息，%.0f 秒内没有员工回复就由机器人回', group, sender, wait)
         self.scheduler(wait, lambda: self._fire(group, sender))
         return 'scheduled'
@@ -165,10 +179,11 @@ class GroupDesk:
                 return 'skip:staff_active'
             if now - self._last_reply.get(key, 0) < settings.get_float('CUSTOMER_AI_ACK_MIN_GAP_SECONDS'):
                 return 'skip:too_soon'
-            text = self._ai_text(group, p['texts'])
+            receipt = receipt_text(p['texts'])
+            text = receipt or self._ai_text(group, p['texts'])
             if text == '':
                 return 'skip:ai'
-            kind = 'ai_reply' if text else 'reply'
+            kind = 'receipt' if receipt else ('ai_reply' if text else 'reply')
             if not text:
                 acks = fallback_messages()
                 text = self.rng.choice(acks) if acks else ''

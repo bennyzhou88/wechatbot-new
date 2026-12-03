@@ -24,7 +24,7 @@ import threading
 import time
 
 from . import humanize, settings
-from .group import fallback_messages
+from .group import fallback_messages, receipt_text
 from .timezones import dual_stamp
 
 log = logging.getLogger('assistant.customer')
@@ -257,6 +257,16 @@ class CustomerDesk:
                 return None
             last = self._state['last_ack'].get(who, 0)
             text = None
+            receipt = receipt_text(p.get('texts') or [])
+            if receipt:
+                # 快递单图片 / PDF：只回「收到，谢谢」
+                if self._send(who, receipt, delay=False) is not False:
+                    self._remember(who, '我', receipt)
+                    with self._lock:
+                        self._state['last_ack'][who] = now
+                        self._save()
+                    return 'receipt'
+                return None
             if self._ai_mode():
                 # AI 模式：客户每发一批消息都回一句（按内容回），只是别刷屏
                 if now - last < settings.get_float('CUSTOMER_AI_ACK_MIN_GAP_SECONDS'):
@@ -378,9 +388,8 @@ class CustomerDesk:
             stamp = time.strftime('%m-%d %H:%M', time.localtime(first_ts or self.clock()))
         lines = [f'【#{tid} 群客户：{customer}｜群：{group}】']
         lines += [f'[{stamp}] {customer}：{t}' for t in texts if t]
-        if reply:
-            lines.append(f'（机器人已先回：{reply}）')
-        lines.append(f'（引用这条消息回复，我会发到群里并 @{customer}）')
+        # 不写「机器人已先回」和「引用这条消息回复…」（用户 2026-12-03 要求：怕被认出是外挂）；
+        # 引用这条回复、或回「#编号 内容」仍然会发回群里并 @ 客户
         ok = self.m.send_text(target, '\n'.join(lines))
         if ok is False:
             log.warning('[助理] 群「%s」客户 %s 的消息转给 %s 失败', group, customer, target)

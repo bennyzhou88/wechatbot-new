@@ -51,6 +51,11 @@ DEFAULTS = {
     'CUSTOMER_ACK_AI_TIMEOUT_SECONDS': 6,
     # AI 模式下 AI 没响应（出错/超时/写太长）时发的固定回答；留空 = 用 CUSTOMER_ACK_MESSAGES 里随机一句
     'CUSTOMER_AI_FALLBACK_MESSAGE': '你好，在的',
+    # 客户发的图片/表情先用识图模型（配置页「图片/表情包识别配置」）看懂意思，再让 AI 按意思回
+    'CUSTOMER_MEDIA_VISION': True,
+    'CUSTOMER_MEDIA_VISION_TIMEOUT_SECONDS': 12,
+    # 客户发的是快递单图片或 PDF 文件时，只回这句
+    'CUSTOMER_RECEIPT_REPLY': '收到，谢谢',
     # AI 模式：两次应答至少隔多少秒（客户每发一批消息都回一句，但不刷屏）
     'CUSTOMER_AI_ACK_MIN_GAP_SECONDS': 45,
     # fixed 模式：同一个客户多少分钟内只应答一次（避免每句话都回"请稍等"）
