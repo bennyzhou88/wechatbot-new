@@ -149,6 +149,9 @@ DEFAULTS = {
     'WORKBUDDY_DEFAULT_EXPERT': '',
     # 工作同事：他们私聊机器人说的话直接交给 WorkBuddy 专家（配置页「WorkBuddy 专家」里加）
     'WORK_COLLEAGUE_LIST': [],
+    # 同事的任务这么多秒内做完就直接回结果；超过了才先回一句 COLLEAGUE_ACK_TEXT（留空 = 不回）
+    'COLLEAGUE_ACK_DELAY_SECONDS': 15,
+    'COLLEAGUE_ACK_TEXT': '好的，我整理一下，稍等',
     # WorkBuddy 数据目录，留空 = C:\Users\<你>\.workbuddy
     'WORKBUDDY_HOME': '',
 

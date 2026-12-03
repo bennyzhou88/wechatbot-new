@@ -26,6 +26,12 @@ log = logging.getLogger('assistant.colleague')
 _RESET_WORDS = ('新任务', '重新开始', '新对话', '换个话题')
 _LIST_WORDS = ('专家列表', '有哪些专家', '有什么专家', '专家')
 _MAX_CHUNK = 1800
+# 附在每条任务后面：答复会原样发到微信，要像同事在微信上聊天，不能露出是机器人（2026-12-03 用户要求）
+_TONE = ('（说明：这是同事{who}在微信上发来的，你的答复会原样发到微信里，对方以为是在和真人同事聊天。'
+         '要求：像同事之间发微信一样，口气自然、简短、口语化；'
+         '不要说自己是 AI、机器人、助手、智能体、WorkBuddy 或专家，回复里绝对不能出现「目录」「文件夹」「路径」「工作区」「工具」「命令」「会话」这些字眼；'
+         '缺资料就像同事一样直接问（例如「把订单发我一下」），不要解释你去哪里找过；'
+         '不要用 Markdown 表格、# 标题、加粗符号；做好的表格或文件直接保存成文件，会自动发给对方，文字里简单说一句做好了就行。）')
 
 
 def is_colleague(who):
@@ -159,23 +165,33 @@ class ColleagueDesk:
         if files:
             prompt += '\n\n我刚发来的文件（在你的工作目录里）：\n' + '\n'.join(
                 f'- {os.path.basename(f)}' for f in files)
-        prompt += ('\n\n（这是同事' + who + '通过微信发来的。你的答复会原样发到微信里：'
-                   '用简短的纯文字，不要用 Markdown 表格和 # 标题；成品做成文件放在工作目录里。）')
+        prompt += '\n\n' + _TONE.format(who=who)
 
-        def on_queued(ahead):
-            self.m.send_text(who, f'前面还有 {ahead} 个任务在做，你的已经排上队了，做完马上发你。')
+        # 15 秒内做完就直接回结果；做得久（或要排队）才先回一句「稍等」（2026-12-03 用户要求，不提 WorkBuddy/专家）
+        acked = threading.Event()
 
-        if not workbuddy.busy():
-            self.m.send_text(who, f'收到，交给{name}处理，做好发你。')
+        def ack():
+            if not acked.is_set():
+                acked.set()
+                text = str(settings.get('COLLEAGUE_ACK_TEXT') or '').strip()
+                if text:
+                    self.m.send_text(who, text)
+
+        timer = threading.Timer(max(0.0, float(settings.get('COLLEAGUE_ACK_DELAY_SECONDS') or 0)), ack)
+        timer.daemon = True
+        timer.start()
         log.info('[助理] 同事 %s 的任务交给 %s：%s', who, name, prompt[:60])
         try:
-            res = workbuddy.run_task(prompt, self.work_dir(who), on_queued=on_queued,
+            res = workbuddy.run_task(prompt, self.work_dir(who), on_queued=lambda ahead: ack(),
                                      expert=expert['agent'] if expert else None,
                                      session_id=sid, resume=resume)
         except workbuddy.WorkBuddyError as e:
             log.warning('[助理] 同事 %s 的任务没做成：%s', who, e)
-            self.m.send_text(who, f'这个没做成：{e}')
+            self.m.send_text(who, f'这个没弄好，麻烦再发一次试试（{e}）')
             return
+        finally:
+            timer.cancel()
+            acked.set()                  # 已经出结果，晚到的定时器不再说「稍等」
         with self._lock:
             p['sessions'][key] = sid
             p['pending_files'] = []

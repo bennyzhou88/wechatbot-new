@@ -777,8 +777,9 @@ def test_colleague_tasks_go_to_workbuddy_expert_with_memory(tmp_path, monkeypatc
     assert '--session-id' in args and '--resume' not in args
     assert prompt.startswith('把今天的订单整理一下') and '订单.pdf' in prompt
     assert cwd.endswith(os.path.join('colleagues', '小李'))
-    assert m.sent[0] == ('小李', 'text', '收到，交给跟单文员处理，做好发你。')
-    assert ('小李', 'text', '已整理好 3 张订单。') in m.sent
+    # 很快做完：不先说「收到/稍等」，直接回结果；交给专家的话里带上「像同事聊天」的要求
+    assert m.sent[0] == ('小李', 'text', '已整理好 3 张订单。')
+    assert '不要说自己是 AI' in prompt and 'WorkBuddy' not in ''.join(t for _, k, t in m.sent if k == 'text')
     assert m.sent[-1][1] == 'file' and m.sent[-1][2].endswith('订单跟踪表.xlsx')
     sid = args[args.index('--session-id') + 1]
     # 接着说：还是跟单文员，续上同一段对话，文件不再重复提
@@ -803,6 +804,24 @@ def test_colleague_tasks_go_to_workbuddy_expert_with_memory(tmp_path, monkeypatc
     n = len(calls)
     desk.handle('小王', ['继续'])
     assert len(calls) == n + 2 and '--session-id' in calls[-1][0]
+
+
+def test_colleague_slow_task_says_wait_once(tmp_path, monkeypatch):
+    from assistant.colleague import ColleagueDesk
+    home = _fake_workbuddy_home(tmp_path)
+
+    def slow(args, prompt, cwd, timeout):
+        time.sleep(0.4)
+        return 0, '做好了。', ''
+
+    _wb_on(monkeypatch, tmp_path, slow, WORKBUDDY_HOME=home, WORKBUDDY_EXPERTS=['order-clerk'],
+           WORK_COLLEAGUE_LIST=['小李'], COLLEAGUE_ACK_DELAY_SECONDS=0.1)
+    m = FakeMessenger()
+    desk = ColleagueDesk(m, state_path=str(tmp_path / 'c.json'))
+    desk.handle('小李', ['整理表格'])
+    assert [t for _, _, t in m.sent] == ['好的，我整理一下，稍等', '做好了。']
+    time.sleep(0.2)
+    assert len(m.sent) == 2
 
 
 def test_work_colleague_routed_to_workbuddy(tmp_path, monkeypatch):
