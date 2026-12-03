@@ -66,6 +66,11 @@
 - 语音：`assistant/voice.wait_transcript` 每秒读一次 `voice_text()`，转好就走，最多 `VOICE_TRANSCRIPT_WAIT_SECONDS`（30）。领导/工作同事的语音在 `annotate_incoming` 先换成占位「[语音待转文字:N]」，`_run_batch` 里 `_resolve_voices` 再等（不卡监听线程）；转给值班同事时 `_format_items` 只对 30 秒内的新语音等。
 - 反向转发：同事（RELAYER、领导、也是值班同事的工作同事）发「#编号 …」/引用转发 → `annotate_incoming` 立刻记下编号（`_relay_cursor`），之后 `MEDIA_RELAY_WINDOW_SECONDS`（120）秒内发的 image/file/video 进每人一条队列（`_media_relay_worker`），等这批「#编号」文字转完（`_relay_inflight`，最多 60 秒）再 `desk.relay_media` 发给客户/群（群里只发文件不额外 @，@ 靠前面那句文字）；原件用 `BotMessenger.media_file`（`DownloadItemMedia`）取，没下载好重试 10 秒。纯值班同事没编号可跟 → 提醒「请先回#编号」。只写「#3」不再报错（静默，等图片）。⏳ 未实机测。
 
+## 配置页界面（2026-12-03 用户选「A 清爽浅色」，v2026.12.3.11）
+- 5 个模板顶部的 `<style id="vl-theme">` 是同一份主题（白底、浅灰背景、微信绿 `#07c160`、圆角卡片），旧代码靠 `--vl-*` 变量，改主题只改这块。
+- 侧栏分四组（`li.nav-group`：工作助理 / 微信与模型 / 陪聊功能 / 系统），每项 `<a data-target>` 里是 svg 图标 + `<span>` 文字；`data-target` 不能改（JS 和 localStorage 靠它）。
+- 顶栏 `#botPill` 用 MutationObserver 跟着 `#botButton` 的 `stop` class 变；按钮文字改成「启动机器人 / 停止机器人」（以前是 Start Bot / Stop Bot）。
+
 ## 客户应答时间（2026-12-01 用户要求）
 - 用户要求：客户发消息后 **25 秒内**回"请稍等"，在 10～25 秒之间随机。
 - 以前是"等客户打完字（10 秒）+ 随机 3～10 秒 + 打字时间"，约 15～24 秒；新客户还要加最多 15 秒的扫描间隔，会超过 25 秒。
@@ -123,7 +128,7 @@
 - `wechat_accounts.py`：窗口（标题「微信」、进程 Weixin.exe）→ 进程 → 进程打开的 `…\<账号目录>\db_storage\*.db` → 账号。**psutil.Process.open_files() 在本机会因 `C:\$Extend\$Deleted\…` 拒绝访问整体失败**，所以用 `psutil._psplatform.cext.proc_open_files` 原始列表（wechatauto 的 `guia._get_db` 也用 open_files，同样会失败，已在绑定时替换）。
 - `wxbot.create_wechat(WECHAT_ACCOUNT)`（bot.py 用它代替 `WeChat()`）：`choose()` 认不准就抛错拒绝启动（列出所有号）；命名互斥量 `Local\WechatBot_account_<目录>` 防两套管同一个号；`WeChatGUI(hwnd=)` + `WeChatDB(account=)`；多开时图片密钥从这个号自己的进程取；`gui._find_main_window` 换成只找这个号的窗口；`gui._get_db` 直接返回绑定的库；rhythm 状态文件按号分开。控制台标题「微信小秘 - 昵称（wxid）」。
 - 跨程序界面锁：`drivers/base.py` 的 `UI_MUTEX`（`Local\WechatBot_UI`），`ui_operation` 先 RLock 再互斥量；`install_wechatauto_lock()` 把 wechatauto `LockManager.process_lock` 换成它。
-- 配置页「微信账号」：`/wechat_accounts`（GET 识别）、`/wechat_account`（存 wxid）、`/wechat_account_flash`（FlashWindowEx 闪任务栏）；隐藏字段 `name="WECHAT_ACCOUNT"` 防止 Start Bot 存表单时覆盖。`kill_process_using_port` 遇到另一个文件夹的微信小秘不杀，提示改 PORT 后退出。
+- 配置页「微信账号」：`/wechat_accounts`（GET 识别）、`/wechat_account`（存 wxid）、`/wechat_account_flash`（FlashWindowEx 闪任务栏）；隐藏字段 `name="WECHAT_ACCOUNT"` 防止 启动机器人 存表单时覆盖。`kill_process_using_port` 遇到另一个文件夹的微信小秘不杀，提示改 PORT 后退出。
 - 本机实测（只有一个微信）：识别 benny（bennyzhou88）、错名拒绝、正确绑定、同号第二进程被拒、闪窗口正常。**两个微信同时开、两套同时收发还没实测。**
 
 ## Python 版本（2026-12-02，v2026.12.2.12）
@@ -157,7 +162,7 @@
 - ⏳ 新好友自动打招呼：需要用户在手机微信里关闭"加我为朋友时需要验证"，底层库不能自动通过好友申请。还没测。
 
 ## 踩过的坑
-- 配置网页点 **Start Bot 时会先把网页表单存回 config.py**。所以用记事本改完 config.py 后，必须先**刷新网页**再启动，否则改动会被覆盖。
+- 配置网页点 **启动机器人 时会先把网页表单存回 config.py**。所以用记事本改完 config.py 后，必须先**刷新网页**再启动，否则改动会被覆盖。
 - 出厂的 `LISTEN_LIST` 里有占位用户「微信名1」，不删掉的话启动时会报"添加监听用户失败"并退出。要在网页的用户列表里把它删掉。
 - 配置网页的"保存配置"只能在机器人停止时使用（`/submit_config` 会拒绝）。
 - `vl_memory_bridge.py` 写死了 `D:\.zcode\...` 路径，在用户电脑上无效，但调用处都包了 try，会静默跳过。

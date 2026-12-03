@@ -3,151 +3,189 @@
 <head>
 <style id="vl-theme">
 /* ============================================================
-   Virtual Life 设计系统 · WeChatBot WebUI 全局换肤
-   统一注入到 5 个页面 <head> 顶部（覆盖原浅色默认样式）
+   微信小秘 · 「A 清爽浅色」主题（2026-12-03 用户选定）
+   白 + 浅灰底，微信绿主色，圆角卡片。各页面 <head> 顶部同一份。
+   旧代码里到处用 --vl-* 变量，这里只换变量的值 + 统一控件样式。
    ============================================================ */
 :root {
-  --vl-bg-0: #1a1d24;         /* 页面底 */
-  --vl-bg-1: #242830;         /* 卡片 */
-  --vl-bg-2: #1a1d24;         /* 输入/更深 */
-  --vl-line: #383e4c;         /* 边框 */
-  --vl-line-soft: #2e3340;
-  --vl-text: #d8d4c8;         /* 正文暖白 */
-  --vl-text-bright: #e8e4d8;  /* 标题 */
-  --vl-text-dim: #777d8a;     /* 次要 */
-  --vl-accent: #8a9a6b;       /* 主色 苔绿 */
-  --vl-accent-soft: #a3c48c;
-  --vl-accent-bg: #3a4a2e;
-  --vl-accent-line: #4a5a3a;
-  --vl-warn: #5a4a3a;
-  --vl-danger: #ff6b6b;
-  --vl-radius: 10px;
-  --vl-font: "PingFang SC", "Microsoft YaHei", -apple-system, "Segoe UI", sans-serif;
+  --vl-bg-0: #f5f6f8;         /* 页面底 */
+  --vl-bg-1: #ffffff;         /* 卡片 / 侧栏 */
+  --vl-bg-2: #fafbfc;         /* 输入框 */
+  --vl-line: #dcdfe4;         /* 边框 */
+  --vl-line-soft: #eceef1;
+  --vl-text: #1f2329;         /* 正文 */
+  --vl-text-bright: #1f2329;  /* 标题 */
+  --vl-text-dim: #8a9099;     /* 次要 */
+  --vl-accent: #07c160;       /* 主色 微信绿 */
+  --vl-accent-soft: #078a45;  /* 绿色文字 */
+  --vl-accent-bg: #e8f8ef;    /* 浅绿底 */
+  --vl-accent-line: #b9ebcf;
+  --vl-warn: #fff4e5;
+  --vl-danger: #e5484d;
+  --vl-radius: 14px;
+  --vl-font: "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", -apple-system, "Segoe UI", sans-serif;
   --vl-mono: "Cascadia Code", Consolas, monospace;
 }
 
-/* 全局底色与字体 */
 body {
-  background: linear-gradient(160deg, var(--vl-bg-0), #242830) !important;
+  background: var(--vl-bg-0) !important;
   color: var(--vl-text) !important;
   font-family: var(--vl-font) !important;
 }
 
-/* 顶栏 */
+/* ---------- 顶栏 ---------- */
 .header-bar {
-  background: rgba(26, 29, 36, 0.92) !important;
-  border-bottom: 1px solid var(--vl-line) !important;
-  box-shadow: 0 1px 0 rgba(138, 154, 107, 0.15) !important;
-  backdrop-filter: blur(8px);
-}
-.header-bar .header-title h1, h1 { color: var(--vl-text-bright) !important; }
-h1, h2, h3 { color: var(--vl-text-bright) !important; font-family: var(--vl-font) !important; }
-h2 {
+  background: #ffffff !important;
   border-bottom: 1px solid var(--vl-line-soft) !important;
-  letter-spacing: 1px !important;
+  box-shadow: none !important;
+  padding: 12px 24px !important;
+  min-height: 64px;
+  box-sizing: border-box;
 }
-h3 { color: var(--vl-accent) !important; }
+.header-bar .header-title { display: flex; align-items: center; gap: 12px; }
+.header-bar .header-title h1 { font-size: 17px !important; font-weight: 700; display: flex; align-items: center; gap: 10px; }
+.header-bar .header-title h1::before {
+  content: "秘"; width: 34px; height: 34px; border-radius: 10px; background: var(--vl-accent); color: #fff;
+  display: inline-grid; place-items: center; font-size: 16px; font-weight: 700; flex: none;
+}
+.bot-pill { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 500; padding: 5px 12px;
+  border-radius: 999px; background: #f1f2f4; color: var(--vl-text-dim); white-space: nowrap; }
+.bot-pill i { width: 8px; height: 8px; border-radius: 50%; background: #b8bcc3; }
+.bot-pill.on { background: var(--vl-accent-bg); color: var(--vl-accent-soft); }
+.bot-pill.on i { background: var(--vl-accent); }
+h1, h2, h3 { color: var(--vl-text-bright) !important; font-family: var(--vl-font) !important; }
+h2 { border-bottom: 1px solid var(--vl-line-soft) !important; letter-spacing: 0 !important; font-weight: 700; }
+h3 { color: var(--vl-text) !important; font-weight: 600; }
 
-/* 侧栏 */
+/* ---------- 侧栏 ---------- */
 .sidebar {
-  background: var(--vl-bg-1) !important;
-  border-right: 1px solid var(--vl-line) !important;
+  background: #ffffff !important;
+  border-right: 1px solid var(--vl-line-soft) !important;
+  box-shadow: none !important;
+  padding: 12px 10px !important;
 }
+.sidebar li.nav-group {
+  font-size: 11.5px; color: var(--vl-text-dim); padding: 16px 12px 6px; letter-spacing: .06em; list-style: none;
+}
+.sidebar li.nav-group:first-child { padding-top: 4px; }
 .sidebar li a {
-  color: var(--vl-text) !important;
-  border-radius: 8px !important;
-  margin: 2px 8px !important;
-  transition: all 0.2s !important;
+  display: flex !important; align-items: center; gap: 10px;
+  color: #2b2f36 !important;
+  border-radius: 9px !important;
+  border-left: 0 !important;
+  margin: 1px 0 !important;
+  padding: 9px 12px !important;
+  font-size: 14px !important;
+  transition: background .15s, color .15s !important;
 }
-.sidebar li a:hover { background: var(--vl-accent-bg) !important; color: var(--vl-accent-soft) !important; }
-.sidebar li a.active {
-  background: var(--vl-accent-bg) !important;
-  color: var(--vl-accent-soft) !important;
-  border-left: 3px solid var(--vl-accent) !important;
-}
+.sidebar li a svg { width: 18px; height: 18px; flex: none; opacity: .8; }
+.sidebar li a:hover { background: #f2f4f6 !important; color: #1f2329 !important; }
+.sidebar li a.active { background: var(--vl-accent-bg) !important; color: #07a14f !important; font-weight: 600 !important; border-left: 0 !important; }
+.sidebar li a.active svg { opacity: 1; }
 #mobileMenuToggle { background: var(--vl-accent) !important; }
-#mobileMenuToggle:hover { background: var(--vl-accent-line) !important; }
-#sidebarOverlay { background: rgba(0,0,0,0.5) !important; }
+#sidebarOverlay { background: rgba(0,0,0,0.3) !important; }
 
-/* 主内容容器与卡片 */
-.content, .main-content, section, .card, .form-section {
-  background: transparent !important;
+/* ---------- 内容区：每个面板是一张白色圆角卡片 ---------- */
+.content-area { background: var(--vl-bg-0) !important; padding: 24px 28px !important; }
+.content-panel {
+  background: #ffffff !important;
+  border: 1px solid var(--vl-line-soft) !important;
+  border-radius: var(--vl-radius) !important;
+  box-shadow: 0 1px 2px rgba(16,24,40,.04) !important;
+  padding: 24px 28px !important;
+  max-width: 1100px;
 }
+.content, .main-content, section, .card, .form-section { background: transparent !important; }
+.form-group { margin-bottom: 18px; }
+
+/* ---------- 表单 ---------- */
 input, select, textarea {
   background: var(--vl-bg-2) !important;
   border: 1px solid var(--vl-line) !important;
   color: var(--vl-text) !important;
-  border-radius: 8px !important;
+  border-radius: 9px !important;
   font-family: var(--vl-font) !important;
-  transition: border-color 0.2s, box-shadow 0.2s !important;
+  transition: border-color .15s, box-shadow .15s !important;
 }
 input:focus, select:focus, textarea:focus {
   outline: none !important;
   border-color: var(--vl-accent) !important;
-  box-shadow: 0 0 0 2px rgba(138, 154, 107, 0.25) !important;
+  box-shadow: 0 0 0 3px rgba(7,193,96,.15) !important;
 }
-input::placeholder, textarea::placeholder { color: var(--vl-text-dim) !important; }
+input[type="checkbox"], input[type="radio"] { accent-color: var(--vl-accent); }
+input::placeholder, textarea::placeholder { color: #a8adb5 !important; }
 label { color: var(--vl-text) !important; }
-small, .help-text, .description { color: var(--vl-text-dim) !important; }
+small, .help-text, .description { color: var(--vl-text-dim) !important; line-height: 1.7; }
 
-/* 按钮 */
+/* 开关 */
+.slider { background-color: #d5d8dd !important; }
+input:checked + .slider { background-color: var(--vl-accent) !important; }
+
+/* ---------- 按钮：默认白底描边，主要操作绿色 ---------- */
 button, .nav-button, a.nav-button, input[type="submit"] {
-  background: var(--vl-accent-bg) !important;
-  border: 1px solid var(--vl-accent-line) !important;
-  color: #c8d8a8 !important;
-  border-radius: 8px !important;
+  background: #ffffff !important;
+  border: 1px solid var(--vl-line) !important;
+  color: var(--vl-text) !important;
+  border-radius: 9px !important;
   font-family: var(--vl-font) !important;
-  transition: all 0.2s !important;
+  box-shadow: none !important;
+  transition: background .15s, border-color .15s, color .15s !important;
 }
 button:hover, .nav-button:hover, a.nav-button:hover, input[type="submit"]:hover {
-  background: var(--vl-accent-line) !important;
-  color: #d8e8b8 !important;
-  transform: translateY(-1px);
-  box-shadow: 0 2px 8px rgba(138, 154, 107, 0.25);
+  background: #f5f6f8 !important;
+  border-color: #c9cdd3 !important;
+  color: var(--vl-text) !important;
+  transform: none;
 }
-.nav-button.stop, button.stop, .btn-danger {
-  background: var(--vl-warn) !important;
-  border-color: #6a5a4a !important;
-  color: #d8c8a8 !important;
+#botButton, #saveConfigButton, .btn-primary {
+  background: var(--vl-accent) !important; border-color: var(--vl-accent) !important; color: #fff !important; font-weight: 600;
 }
+#botButton:hover, #saveConfigButton:hover, .btn-primary:hover { background: #06ad56 !important; border-color: #06ad56 !important; color: #fff !important; }
+#botButton.stop, .nav-button.stop, button.stop, .btn-danger {
+  background: #ffffff !important; border-color: #f3c2c4 !important; color: var(--vl-danger) !important;
+}
+#botButton.stop:hover, .nav-button.stop:hover, button.stop:hover { background: #fff1f1 !important; }
+button:disabled { opacity: .55; cursor: not-allowed; }
 
-/* 表格 */
+/* ---------- 名单小卡片 / 状态文字 ---------- */
+.group-chip { border-color: var(--vl-line-soft) !important; border-radius: 10px !important; background: #fafbfc; }
+.duty-status { color: var(--vl-accent-soft) !important; }
+.duty-status.error { color: var(--vl-danger) !important; }
+
+/* ---------- 表格 ---------- */
 table { color: var(--vl-text) !important; }
-th { background: var(--vl-bg-1) !important; color: var(--vl-accent) !important; border-color: var(--vl-line) !important; }
+th { background: #f7f8fa !important; color: var(--vl-text-dim) !important; border-color: var(--vl-line-soft) !important; font-weight: 600; }
 td { border-color: var(--vl-line-soft) !important; color: var(--vl-text) !important; }
-tr:nth-child(even) td { background: rgba(36, 40, 48, 0.5) !important; }
+tr:nth-child(even) td { background: #fcfcfd !important; }
 tr:hover td { background: var(--vl-accent-bg) !important; }
 
-/* 滚动条 */
+/* ---------- 滚动条 ---------- */
 ::-webkit-scrollbar { width: 8px; height: 8px; }
-::-webkit-scrollbar-track { background: var(--vl-bg-0); }
-::-webkit-scrollbar-thumb { background: var(--vl-line); border-radius: 4px; }
-::-webkit-scrollbar-thumb:hover { background: var(--vl-accent); }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #d5d8dd; border-radius: 4px; }
+::-webkit-scrollbar-thumb:hover { background: #b8bcc3; }
 
-/* 日志/代码区 */
+/* ---------- 日志 / 代码 ---------- */
 pre, code, .log-view, textarea[readonly] {
   font-family: var(--vl-mono) !important;
-  background: var(--vl-bg-0) !important;
-  color: var(--vl-accent-soft) !important;
+  background: #f7f8fa !important;
+  color: #2b2f36 !important;
 }
 
-/* 状态徽章类 */
-.badge-success, .status-on { color: #7ba05b !important; }
-.badge-warning { color: #d8a860 !important; }
+.badge-success, .status-on { color: var(--vl-accent-soft) !important; }
+.badge-warning { color: #b7791f !important; }
 .badge-danger { color: var(--vl-danger) !important; }
 
-/* 链接 */
-a { color: var(--vl-accent-soft) !important; }
-a:hover { color: var(--vl-accent) !important; }
+a { color: #078a45 !important; }
+a:hover { color: #06ad56 !important; }
+.header-bar a.nav-button, .header-bar a.nav-button:hover { color: var(--vl-text) !important; }
 
-/* 提示框 */
 .alert, .notice, .message {
-  background: var(--vl-bg-1) !important;
-  border: 1px solid var(--vl-line) !important;
-  border-radius: var(--vl-radius) !important;
+  background: #ffffff !important;
+  border: 1px solid var(--vl-line-soft) !important;
+  border-radius: 12px !important;
   color: var(--vl-text) !important;
 }
-
 </style>
 
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -2236,7 +2274,7 @@ a:hover { color: var(--vl-accent) !important; }
                     const statusRes = await fetch('/bot_status?_=' + Date.now());
                     const { status } = await statusRes.json();
                     button.className = status === 'stopped' ? 'nav-button' : 'nav-button stop';
-                    button.innerHTML = status === 'stopped' ? 'Start Bot' : 'Stop Bot';
+                    button.innerHTML = status === 'stopped' ? '启动机器人' : '停止机器人';
                 } catch (error) {
                     console.error('状态获取失败:', error);
                     button.innerHTML = '状态获取失败';
@@ -3023,7 +3061,7 @@ a:hover { color: var(--vl-accent) !important; }
                         const currentStatusRes = await fetch('/bot_status?_=' + Date.now());
                         const currentStatusData = await currentStatusRes.json();
                         button.className = currentStatusData.status === 'stopped' ? 'nav-button' : 'nav-button stop';
-                        button.innerHTML = currentStatusData.status === 'stopped' ? 'Start Bot' : 'Stop Bot';
+                        button.innerHTML = currentStatusData.status === 'stopped' ? '启动机器人' : '停止机器人';
                     } catch (statusError) {
                         button.innerHTML = originalText;
                     }
@@ -3040,13 +3078,13 @@ a:hover { color: var(--vl-accent) !important; }
                     if (!statusRes.ok) throw new Error('请求失败');
                     const { status } = await statusRes.json();
                     button.className = status === 'stopped' ? 'nav-button' : 'nav-button stop';
-                    button.innerHTML = status === 'stopped' ? 'Start Bot' : 'Stop Bot';
+                    button.innerHTML = status === 'stopped' ? '启动机器人' : '停止机器人';
                     if(alertDiv) alertDiv.style.display = 'none';
                     return true;
                 } catch (error) {
                     console.error('状态检查失败:', error);
                     button.className = 'nav-button';
-                    button.innerHTML = 'Start Bot';
+                    button.innerHTML = '启动机器人';
                     if(alertDiv && showAlerts) alertDiv.style.display = 'block';
                     return false;
                 }
@@ -4575,14 +4613,14 @@ a:hover { color: var(--vl-accent) !important; }
     <button id="mobileMenuToggle">☰</button> 
 
     <div class="header-bar">
-        <div class="header-title"><h1>{{ app_name }} v{{ app_version }}</h1></div>
+        <div class="header-title"><h1>{{ app_name }} <small style="font-size:12px;font-weight:400">v{{ app_version }}</small></h1>
+            <span id="botPill" class="bot-pill"><i></i><span>机器人已停止</span></span></div>
         <div class="buttons">
-            <button id="botButton" class="nav-button">Start Bot</button>
-            <button type="submit" form="configForm" id="saveConfigButton" class="nav-button" style="background-color: #4CAF50;">保存配置</button>
-            <button type="button" id="importButton" class="nav-button" style="background-color: #2196F3;">导入配置</button>      
-            <a href="/bzwd"
-               class="nav-button" target="_blank" style="background-color: #03A9F4;">需要帮助</a>
-            <a href="{{ url_for('quick_start') }}" class="nav-button" style="background-color: var(--vl-accent-bg); border: 1px solid var(--vl-accent-line); color: #c8d8a8;">快速上手</a>
+            <a href="/bzwd" class="nav-button" target="_blank">需要帮助</a>
+            <a href="{{ url_for('quick_start') }}" class="nav-button">快速上手</a>
+            <button type="button" id="importButton" class="nav-button">导入配置</button>
+            <button type="submit" form="configForm" id="saveConfigButton" class="nav-button">保存配置</button>
+            <button id="botButton" class="nav-button">启动机器人</button>
            <!-- <button id="oneKeyDiagnosticButton" class="nav-button" style="background-color:#f44336;">报错一键检测</button> -->
 <script>
 document.getElementById('oneKeyDiagnosticButton').addEventListener('click', async function() {
@@ -4599,33 +4637,51 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
         </div>
     </div>
     <div id="sidebarOverlay"></div>
+    <script>
+    // 顶栏状态：跟着「启动/停止机器人」按钮的状态变（按钮运行中会带 stop 样式）
+    (function () {
+        const b = document.getElementById('botButton'), p = document.getElementById('botPill');
+        if (!b || !p) return;
+        const sync = () => {
+            const on = b.classList.contains('stop');
+            p.classList.toggle('on', on);
+            p.lastElementChild.textContent = on ? '机器人运行中' : '机器人已停止';
+        };
+        new MutationObserver(sync).observe(b, { attributes: true, attributeFilter: ['class'] });
+        sync();
+    })();
+    </script>
 
     <div class="main-container">
         <nav class="sidebar">
             <ul>
-                <li><a href="#" data-target="section-user-list">用户列表</a></li>
-                <li><a href="#" data-target="section-duty-colleague">工作助理 / 值班同事</a></li>
-                <li><a href="#" data-target="section-group-reply">群消息回复</a></li>
-                <li><a href="#" data-target="section-workbuddy">WorkBuddy 专家</a></li>
-                <li><a href="#" data-target="section-wechat-account">微信账号</a></li>
-                <li><a href="#" data-target="section-prompt-management">Prompt管理</a></li>
-                <li><a href="#" data-target="section-chat-model">Chat 模型配置</a></li>
-                <li><a href="#" data-target="section-image-recognition">图片/表情包识别</a></li>
-                <li><a href="#" data-target="section-online-search">联网搜索配置</a></li>
-                <li><a href="#" data-target="section-active-emoji">主动表情包配置</a></li>
-                <li><a href="#" data-target="section-group-chat">群聊消息接收</a></li>
-                <li><a href="#" data-target="section-reply-interval">回复间隔配置</a></li>
-                <li><a href="#" data-target="section-memory">临时记忆配置</a></li>
-                <li><a href="#" data-target="section-core-memory">核心记忆管理</a></li>
-                <li><a href="#" data-target="section-active-message">主动消息配置</a></li>
-                <li><a href="#" data-target="section-reminders">定时器与提醒</a></li>
-                <li><a href="#" data-target="section-recall-guard">防撤回</a></li>
-                <li><a href="#" data-target="section-moments">朋友圈查询</a></li>
-                <li><a href="#" data-target="section-text-commands">指令设置</a></li>
-                <li><a href="#" data-target="section-scheduled-restart">定时重启Bot配置</a></li>
-                <li><a href="#" data-target="section-fun-lab">趣味实验室</a></li>
-                <li><a href="#" data-target="section-web-editor">网页编辑器配置</a></li>
-                <li><a href="#" data-target="section-logs">程序运行日志</a></li>
+                <li class="nav-group">工作助理</li>
+                <li><a href="#" data-target="section-duty-colleague"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.8-3.6 3.4-5.5 6.5-5.5s5.7 1.9 6.5 5.5"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14.8c2 .7 3.2 2.5 3.6 5.2"/></svg><span>工作助理 / 值班同事</span></a></li>
+                <li><a href="#" data-target="section-group-reply"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="13" rx="3"/><path d="M8 21h8M12 17v4"/></svg><span>群消息回复</span></a></li>
+                <li><a href="#" data-target="section-workbuddy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.4 6.7 19.4l1.2-6L3.4 9.3l6-.7z"/></svg><span>WorkBuddy 专家</span></a></li>
+                <li class="nav-group">微信与模型</li>
+                <li><a href="#" data-target="section-wechat-account"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M11 18h2"/></svg><span>微信账号</span></a></li>
+                <li><a href="#" data-target="section-chat-model"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="5" width="14" height="14" rx="2"/><path d="M9 9h6v6H9zM9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></svg><span>Chat 模型配置</span></a></li>
+                <li><a href="#" data-target="section-image-recognition"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg><span>图片/表情包识别</span></a></li>
+                <li><a href="#" data-target="section-online-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.8 2.5 15.2 0 18M12 3c-2.5 2.8-2.5 15.2 0 18"/></svg><span>联网搜索配置</span></a></li>
+                <li class="nav-group">陪聊功能</li>
+                <li><a href="#" data-target="section-user-list"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/></svg><span>用户列表</span></a></li>
+                <li><a href="#" data-target="section-prompt-management"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2.5h8l4 4V21.5H6z"/><path d="M14 2.5v4h4M9 12h6M9 16h6"/></svg><span>Prompt管理</span></a></li>
+                <li><a href="#" data-target="section-active-emoji"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5c1.8 2 5.2 2 7 0"/><path d="M9 9.5h.01M15 9.5h.01"/></svg><span>主动表情包配置</span></a></li>
+                <li><a href="#" data-target="section-group-chat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h12v9H7l-4 3z"/><path d="M9 16h8l4 3V8h-3"/></svg><span>群聊消息接收</span></a></li>
+                <li><a href="#" data-target="section-reply-interval"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span>回复间隔配置</span></a></li>
+                <li><a href="#" data-target="section-memory"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4a3 3 0 0 0-3 3 3 3 0 0 0-2 5 3 3 0 0 0 2 5 3 3 0 0 0 3 3V4zM15 4a3 3 0 0 1 3 3 3 3 0 0 1 2 5 3 3 0 0 1-2 5 3 3 0 0 1-3 3V4z"/></svg><span>临时记忆配置</span></a></li>
+                <li><a href="#" data-target="section-core-memory"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5.5" rx="7" ry="2.5"/><path d="M5 5.5v13c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5v-13M5 12c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5"/></svg><span>核心记忆管理</span></a></li>
+                <li><a href="#" data-target="section-active-message"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 3L10 14M21 3l-7 18-4-7-7-4z"/></svg><span>主动消息配置</span></a></li>
+                <li><a href="#" data-target="section-reminders"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 20a2 2 0 0 0 4 0"/></svg><span>定时器与提醒</span></a></li>
+                <li><a href="#" data-target="section-recall-guard"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z"/></svg><span>防撤回</span></a></li>
+                <li><a href="#" data-target="section-moments"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h3l2-3h6l2 3h3v13H4z"/><circle cx="12" cy="13" r="3.5"/></svg><span>朋友圈查询</span></a></li>
+                <li><a href="#" data-target="section-text-commands"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l6 6-6 6M12 18h8"/></svg><span>指令设置</span></a></li>
+                <li><a href="#" data-target="section-fun-lab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6M10 3v6L4.5 19a1.5 1.5 0 0 0 1.3 2h12.4a1.5 1.5 0 0 0 1.3-2L14 9V3"/><path d="M7 15h10"/></svg><span>趣味实验室</span></a></li>
+                <li class="nav-group">系统</li>
+                <li><a href="#" data-target="section-scheduled-restart"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg><span>定时重启Bot配置</span></a></li>
+                <li><a href="#" data-target="section-web-editor"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 6.5h.01M10 6.5h.01"/></svg><span>网页编辑器配置</span></a></li>
+                <li><a href="#" data-target="section-logs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h14v18H5z"/><path d="M9 8h6M9 12h6M9 16h3"/></svg><span>程序运行日志</span></a></li>
             </ul>
         </nav>
         
