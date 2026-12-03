@@ -4931,7 +4931,70 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
                             名字要和机器人看到的一致：<b>你给他设了备注就是备注名</b>。
                         </small>
                     </div>
+
+                    <h3>查看对话（调试）</h3>
+                    <div class="form-group">
+                        <div class="duty-row">
+                            <button type="button" id="wbWebRefresh">刷新</button>
+                        </div>
+                        <div id="wbWebList" class="group-chip-list" style="margin-top:8px"></div>
+                        <div id="wbWebStatus" class="duty-status" aria-live="polite"></div>
+                        <small>
+                            点「打开对话网页」会弹出一个黑色窗口并打开浏览器，里面能看到专家做这件事的完整过程（想了什么、读写了哪些文件、回了什么）。<br>
+                            同事：每人一个，里面是他所有的对话；领导任务：每次一个（只列最近 15 次）。<br>
+                            <b>只看，别在网页里打字</b>——打字会接着这段对话往下聊。看完<b>关掉那个黑色窗口</b>就停止了。
+                        </small>
+                    </div>
                 </div>
+                <script>
+                (function initWorkBuddyWeb() {
+                    const list = document.getElementById('wbWebList');
+                    const status = document.getElementById('wbWebStatus');
+                    if (!list) return;
+                    const say = (t, err) => { status.textContent = t || ''; status.classList.toggle('error', !!err); };
+                    async function load() {
+                        say('读取中…');
+                        try {
+                            const r = await fetch('/workbuddy_web');
+                            const j = await r.json();
+                            list.innerHTML = '';
+                            if (!j.dirs || !j.dirs.length) {
+                                const d = document.createElement('div');
+                                d.className = 'group-chip-empty';
+                                d.textContent = '还没有对话记录（同事或领导交过任务后才会有）';
+                                list.appendChild(d);
+                            }
+                            (j.dirs || []).forEach(x => {
+                                const row = document.createElement('div');
+                                row.className = 'group-chip';
+                                const span = document.createElement('span');
+                                span.textContent = `${x.kind}：${x.label}　（最近 ${x.mtime}）` + (x.running ? '　· 网页开着' : '');
+                                const b = document.createElement('button');
+                                b.type = 'button';
+                                b.textContent = '打开对话网页';
+                                b.addEventListener('click', async () => {
+                                    b.disabled = true;
+                                    say('正在打开…（第一次可能要等十几秒，浏览器会自动弹出）');
+                                    try {
+                                        const r2 = await fetch('/workbuddy_web', { method: 'POST',
+                                            headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ key: x.key }) });
+                                        const j2 = await r2.json();
+                                        if (!r2.ok) say(j2.error || '打开失败', true);
+                                        else { say('已打开。看完关掉那个黑色窗口就行。'); setTimeout(load, 3000); }
+                                    } catch (e) { say('打开失败：' + e, true); }
+                                    b.disabled = false;
+                                });
+                                row.append(span, b);
+                                list.appendChild(row);
+                            });
+                            if (j.dirs && j.dirs.length) say('');
+                        } catch (e) { say('读取失败：' + e, true); }
+                    }
+                    document.getElementById('wbWebRefresh').addEventListener('click', load);
+                    document.querySelectorAll('a[data-target="section-workbuddy"]').forEach(a => a.addEventListener('click', load));
+                    document.addEventListener('DOMContentLoaded', load);
+                })();
+                </script>
 
                 <div id="section-fun-lab" class="content-panel">
                     <h2>👀偷看他 - 角色趣味论坛</h2>

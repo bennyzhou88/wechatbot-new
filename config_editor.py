@@ -635,6 +635,87 @@ def workbuddy_expert_test():
     return jsonify({'reply': out[-600:], 'seconds': round(time.time() - t0, 1)})
 
 
+# ---------------------------------------------------------------- WorkBuddy 对话网页（调试用）
+# CodeBuddy 按「在哪个文件夹运行」分开存对话：同事的任务在 workspace/colleagues/<名字>，
+# 领导的任务每次一个 workspace/workbuddy/<时间>。在那个文件夹里运行 `codebuddy --serve --open`
+# 才能在网页里看到对应的对话（2026-12-03 用户实测）。
+_wb_web_procs = {}   # 文件夹 → Popen
+
+
+def _assistant_work_root(cfg):
+    base = str(cfg.get('ASSISTANT_WORK_DIR') or 'workspace')
+    if not os.path.isabs(base):
+        base = os.path.join(os.path.dirname(os.path.abspath(__file__)), base)
+    return os.path.abspath(base)
+
+
+def _workbuddy_web_dirs(cfg, leader_limit=15):
+    root = _assistant_work_root(cfg)
+    out = []
+
+    def add(kind, sub, label):
+        d = os.path.join(root, sub)
+        try:
+            mtime = os.path.getmtime(d)
+        except OSError:
+            return
+        p = _wb_web_procs.get(d)
+        out.append({'key': sub.replace('\\', '/'), 'kind': kind, 'label': label,
+                    'mtime': time.strftime('%m-%d %H:%M', time.localtime(mtime)), '_t': mtime,
+                    'running': bool(p and p.poll() is None)})
+
+    for base, kind, limit in (('colleagues', '同事', None), ('workbuddy', '领导任务', leader_limit)):
+        try:
+            names = [n for n in os.listdir(os.path.join(root, base))
+                     if os.path.isdir(os.path.join(root, base, n))]
+        except OSError:
+            names = []
+        names.sort(key=lambda n: os.path.getmtime(os.path.join(root, base, n)), reverse=True)
+        for n in names[:limit]:
+            add(kind, os.path.join(base, n), n)
+    out.sort(key=lambda x: -x['_t'])
+    for x in out:
+        x.pop('_t')
+    return out
+
+
+@app.route('/workbuddy_web', methods=['GET', 'POST'])
+@login_required
+def workbuddy_web():
+    """GET：列出能看对话的文件夹；POST {key}：在那个文件夹里打开 CodeBuddy 网页（另开一个窗口，关掉窗口就停）。"""
+    import subprocess
+    cfg = parse_config()
+    if request.method == 'GET':
+        return jsonify({'dirs': _workbuddy_web_dirs(cfg)})
+    key = str((request.get_json(silent=True) or {}).get('key') or '').strip().replace('/', os.sep)
+    root = _assistant_work_root(cfg)
+    d = os.path.abspath(os.path.join(root, key))
+    allowed = (os.path.join(root, 'colleagues') + os.sep, os.path.join(root, 'workbuddy') + os.sep)
+    if not key or not d.startswith(allowed) or not os.path.isdir(d):
+        return jsonify({'error': '找不到这个文件夹'}), 400
+    p = _wb_web_procs.get(d)
+    if p and p.poll() is None:
+        return jsonify({'error': '这个对话网页已经开着了。没看到的话，在任务栏找标题是「CodeBuddy 对话网页」的黑色窗口，'
+                                 '关掉它再点一次。'}), 409
+    exe = _workbuddy_state(cfg)['codebuddy']
+    if not exe:
+        return jsonify({'error': '找不到 codebuddy 命令。请先安装：npm install -g @tencent-ai/codebuddy-code，再运行一次 codebuddy 登录'}), 400
+    env = dict(os.environ, CODEBUDDY_SKIP_GIT_BASH_CHECK='1')
+    title = 'CodeBuddy 对话网页 - ' + os.path.basename(d) + '（关掉这个窗口就停止）'
+    try:
+        if os.name == 'nt':
+            # 新开一个控制台窗口：用户能看到它在运行，关掉窗口就停
+            # 整串交给 cmd：/c 后面整体加一层引号，cmd 会去掉首尾这对引号，里面 exe 的引号保留
+            p = subprocess.Popen(f'cmd /c "title {title} && "{exe}" --serve --open"', cwd=d, env=env,
+                                 creationflags=getattr(subprocess, 'CREATE_NEW_CONSOLE', 0))
+        else:
+            p = subprocess.Popen([exe, '--serve', '--open'], cwd=d, env=env)
+    except OSError as e:
+        return jsonify({'error': f'启动 codebuddy 失败：{e}'}), 500
+    _wb_web_procs[d] = p
+    return jsonify({'ok': True, 'dir': d})
+
+
 # ---------------------------------------------------------------- 模型：获取列表 / 测试
 _MODEL_KEY_FIELDS = {'DEEPSEEK_API_KEY', 'MOONSHOT_API_KEY', 'ONLINE_API_KEY',
                      'ASSISTANT_API_KEY', 'FORUM_API_KEY'}
