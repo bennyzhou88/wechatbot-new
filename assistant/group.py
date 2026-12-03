@@ -132,7 +132,7 @@ class GroupDesk:
     def is_staff_message(self, sender, sender_id=''):
         return self.is_staff((sender or '').strip()) or is_wecom_staff(sender_id)
 
-    def on_message(self, group, sender, text, sender_id='', lag=0.0):
+    def on_message(self, group, sender, text, sender_id='', lag=0.0, media=None):
         """群里别人发的一条消息。返回 'staff' / 'scheduled' / 'merged'。
 
         sender_id：发送人的微信内部 ID。勾选了「企业微信成员都算员工」时，
@@ -152,8 +152,10 @@ class GroupDesk:
             p = self._pending.get(key)
             if p is not None:
                 p['texts'].append(text)
+                p['media'].append(media)
                 return 'merged'
-            self._pending[key] = {'first': now, 'texts': [text]}
+            # media 和 texts 一一对应：这条消息的原件路径（图片/文件），没有就是 None
+            self._pending[key] = {'first': now, 'texts': [text], 'media': [media]}
         # 设定秒数上下随机 5 秒（30 → 25～35 秒），显得不那么机械
         wait = max(1.0, settings.get_float('GROUP_REPLY_WAIT_SECONDS') + self.rng.uniform(-5, 5) - lag)
         log.info('[助理] 群「%s」客户 %s 发来消息，%.0f 秒内没有员工回复就由机器人回', group, sender, wait)
@@ -198,7 +200,11 @@ class GroupDesk:
                 self._last_reply[key] = now
             if self.on_replied:
                 try:
-                    self.on_replied(group, sender, list(p['texts']), p['first'], text)
+                    media = list(p.get('media') or [])
+                    if any(media):
+                        self.on_replied(group, sender, list(p['texts']), p['first'], text, media=media)
+                    else:
+                        self.on_replied(group, sender, list(p['texts']), p['first'], text)
                 except Exception:
                     log.exception('群「%s」回复后转发失败', group)
             return kind

@@ -16,7 +16,7 @@ from .customer import CustomerDesk, strip_timestamp
 from .discovery import SessionWatcher
 from .group import GroupDesk, group_matches
 from .humanize import remove_banned_emojis
-from .media_reader import read_message as read_media_message
+from .media_reader import read_media
 
 log = logging.getLogger('assistant')
 
@@ -422,9 +422,9 @@ def on_group_message(msg, who, sender, content):
     if not (content or '').strip():
         content = _MEDIA_PLACEHOLDER.get(getattr(msg, 'type', ''), '[消息]')
 
-    def deliver(text, lag=0.0):
+    def deliver(text, lag=0.0, path=None):
         try:
-            _S.group.on_message(who, sender, text, sender_id=sender_id, lag=lag)
+            _S.group.on_message(who, sender, text, sender_id=sender_id, lag=lag, media=path)
         except Exception as e:
             log.warning('[助理] 处理群 %s 的消息失败：%s', who, e)
 
@@ -437,18 +437,21 @@ def on_group_message(msg, who, sender, content):
 
 
 _READABLE_MEDIA = ('image', 'emotion', 'file')
+_FORWARD_MEDIA = ('image', 'file')      # 原件要转给值班同事的
 
 
 def _read_media_then(msg, placeholder, deliver):
     t0 = time.time()
 
     def run():
-        text = None
+        text, path = None, None
         try:
-            text = read_media_message(msg)
+            text, path = read_media(msg)
         except Exception as e:
             log.warning('[助理] 识别图片/表情失败：%s', e)
-        deliver(text or placeholder, time.time() - t0)
+        if getattr(msg, 'type', '') not in _FORWARD_MEDIA:
+            path = None             # 表情不转原件，文字里写了意思就够
+        deliver(text or placeholder, time.time() - t0, path)
     _run_async(run)
 
 
@@ -485,7 +488,7 @@ def annotate_incoming(msg, who, content):
             # 转发时按数据库里的原消息发原件，占位文字本身不会出现在转发里。
             content = _MEDIA_PLACEHOLDER.get(getattr(msg, 'type', ''), '[消息]')
 
-        def deliver(text, lag=0.0):
+        def deliver(text, lag=0.0, path=None):
             try:
                 _S.desk.schedule_ack(who, text=text, lag=lag)
             except Exception as e:

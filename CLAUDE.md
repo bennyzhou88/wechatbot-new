@@ -88,6 +88,7 @@
 - v2026.12.3.1：群里机器人代答后 `GroupDesk.on_replied = CustomerDesk.forward_group` 转给值班同事，编号登记为「群名\x1f客户名」（`customer.GROUP_SEP`），`relay` 遇到这种编号就发回群里并 @ 客户。AI 判「不回复」或员工已回的不转。
 - v2026.12.3.2（用户要求）：图片/表情/文件先过 `assistant/media_reader.py`：图片 `msg.download()`、表情 `wxbot._download_emoji`（CDN），识图用 MOONSHOT_*（`CUSTOMER_MEDIA_VISION`，超时 12 秒），后台线程做完再交给 `GroupDesk.on_message(lag=)` / `CustomerDesk.schedule_ack(lag=)`；内容写成「[表情：意思]」「[图片：内容]」，提示词按意思回。快递单图片「[快递单图片]」、PDF「[PDF文件 名]」→ `receipt_text()` 只回 `CUSTOMER_RECEIPT_REPLY`（收到，谢谢），不问 AI。⏳ 未实机测识图。
 - v2026.12.3.4：表情自带文字在消息 XML `<emoji>` 的 `emojiattr`（base64 protobuf {1: 文字}）或 `desc`（{1: {1: 'default', 2: 文字}}）里，`media_reader.emoji_caption` 解析；有就直接「[表情：文字]」不识图。开发机实测 181 个表情 84 个有文字。
+- v2026.12.3.5：用户的 MOONSHOT_BASE_URL 填的是 `…/v1/chat/completions`，识图 404；`media_reader.api_base` 和 bot.py 识图处都去掉结尾的 /chat/completions。群里图片/文件原件：`read_media` 返回 (文字, 路径)，`GroupDesk` pending 里 `media` 与 `texts` 一一对应，`forward_group(media=)` 发完文字再 `send_file`（表情不转原件）。
 - 用户怕被微信认出外挂：群转发不写「机器人已先回」「引用这条消息回复…」（功能保留）。其它可能暴露的地方要**先列出来跟用户确认**再删。v2026.12.3.3 用户确认删了：私聊转发的引用提示、转发成功回执（失败仍提示）、「【助理出错】」字样；**保留**转发里的双时区时间和【#编号】抬头。
 - ⚠️ 机器人看到的名字是**备注优先**（nickname_map）：开发机上「悉尼:喵喵生活管家」机器人看到的是「Heidi 2」。
 - v2026.12.2.15：配置页从微信选人：`/wechat_people?q=`（search_contact）和 `?groups=1`（前缀匹配群的成员，`wechat_accounts.prefix_group_members`），按 WECHAT_ACCOUNT 打开那个号的库，缓存 10 分钟；`GROUP_STAFF_ACTIVE_MINUTES` 配置页可改。

@@ -1953,7 +1953,9 @@ def recognize_image(image_path, is_emoji=False):
             "temperature": MOONSHOT_TEMPERATURE
         }
         
-        response = requests.post(f"{MOONSHOT_BASE_URL}/chat/completions", headers=headers,
+        # 地址可能填成了完整的 …/chat/completions，去掉再拼，避免变成 …/chat/completions/chat/completions
+        _vision_base = re.sub(r'/chat/completions/?$', '', str(MOONSHOT_BASE_URL or '').strip().rstrip('/'))
+        response = requests.post(f"{_vision_base}/chat/completions", headers=headers,
                                  json=data, timeout=LLM_HTTP_TIMEOUT)
         if response.status_code != 200:
             # 换服务商时最容易踩请求体不合规（例如图片没放在 user 消息里），

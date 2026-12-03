@@ -117,6 +117,12 @@ def _emoji_xml(msg):
     return ''
 
 
+def api_base(url):
+    """接口地址可能填成了完整的 …/chat/completions，去掉，只留到 /v1 这一级。"""
+    base = str(url or '').strip().rstrip('/')
+    return re.sub(r'/chat/completions$', '', base).rstrip('/')
+
+
 def is_receipt(text):
     """这条是快递单 / PDF：只需回「收到，谢谢」。"""
     t = (text or '').strip()
@@ -150,7 +156,7 @@ def describe_image(path, kind='图片'):
     """调识图模型说出图片意思。返回一句话；不可用/出错返回 ''。"""
     if not settings.get('CUSTOMER_MEDIA_VISION'):
         return ''
-    base = str(settings.get('MOONSHOT_BASE_URL') or '').strip().rstrip('/')
+    base = api_base(settings.get('MOONSHOT_BASE_URL'))
     key = str(settings.get('MOONSHOT_API_KEY') or '').strip()
     model = str(settings.get('MOONSHOT_MODEL') or '').strip()
     if not (base and model and path and os.path.exists(path)):
@@ -184,25 +190,38 @@ def describe_image(path, kind='图片'):
 
 def read_message(msg, save_dir=None):
     """把一条图片/表情/文件消息变成文字。返回 None 表示不是这几类（调用方用原内容）。"""
+    return read_media(msg, save_dir)[0]
+
+
+def read_media(msg, save_dir=None):
+    """返回 (文字, 本地文件路径)。文字 None = 不是图片/表情/文件；路径 None = 取不到原件。
+
+    路径用来把原件转给值班同事（群里的图片以前只转了文字「[图片]」）。
+    """
     kind = getattr(msg, 'type', '')
     if kind == 'file':
         name = ''
+        path = None
         try:
             name = msg.file_name() or ''
         except Exception:
             pass
+        try:
+            path = msg.local_file_path()
+        except Exception:
+            path = None
         if name.lower().endswith('.pdf'):
-            return f'[PDF文件 {name}]'
-        return f'[文件 {name}]' if name else '[文件]'
+            return f'[PDF文件 {name}]', path
+        return (f'[文件 {name}]' if name else '[文件]'), path
     if kind not in ('image', 'emotion'):
-        return None
+        return None, None
     label = '表情' if kind == 'emotion' else '图片'
     if kind == 'emotion':
         # 先用表情自带的文字（会话列表里「[动画表情] 在吗」的「在吗」），不用识图
         caption = emoji_caption(_emoji_xml(msg))
         if caption:
             log.info('[助理] 表情自带文字：%s', caption)
-            return f'[表情：{caption}]'
+            return f'[表情：{caption}]', None
     path = None
     try:
         if kind == 'image':
@@ -214,12 +233,13 @@ def read_message(msg, save_dir=None):
     except Exception as e:
         log.warning('[助理] 取%s原图失败：%s', label, e)
     if not path:
-        return f'[{label}]'
+        return f'[{label}]', None
     desc = describe_image(path, '表情包' if kind == 'emotion' else '图片')
     if not desc:
-        return f'[{label}]'
+        return f'[{label}]', path
     if re.fullmatch(r'[\[【(（]?快递单[\]】)）]?.*', desc) or desc.startswith('快递单'):
         log.info('[助理] 识图：这是快递单')
-        return '[快递单图片]'
+        return '[快递单图片]', path
     log.info('[助理] 识图：%s → %s', label, desc)
-    return f'[{label}：{desc}]'
+    return f'[{label}：{desc}]', path
+

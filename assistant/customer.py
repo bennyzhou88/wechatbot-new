@@ -369,7 +369,7 @@ class CustomerDesk:
         for path in media:
             self.m.send_file(target, path)
 
-    def forward_group(self, group, customer, texts, first_ts, reply=None):
+    def forward_group(self, group, customer, texts, first_ts, reply=None, media=None):
         """群里客户说话、机器人代答之后，把客户的话转给值班同事（2026-12-03 用户要求）。
 
         同事引用这条或回「#编号 内容」，机器人把内容发回群里并 @ 这位客户。
@@ -386,7 +386,22 @@ class CustomerDesk:
         else:
             stamp = time.strftime('%m-%d %H:%M', time.localtime(first_ts or self.clock()))
         lines = [f'【#{tid} 群客户：{customer}｜群：{group}】']
-        lines += [f'[{stamp}] {customer}：{t}' for t in texts if t]
+        # 图片/文件原件：文字里标「[图片 ①，见下方]」，转完文字再按顺序发原件
+        media = list(media or [])
+        files = []
+        circled = '①②③④⑤⑥⑦⑧⑨⑩'
+        max_media = int(settings.get_float('CUSTOMER_FORWARD_MAX_MEDIA'))
+        for i, t in enumerate(texts):
+            if not t:
+                continue
+            path = media[i] if i < len(media) else None
+            if path and len(files) < max_media:
+                files.append(path)
+                n = len(files)
+                mark = circled[n - 1] if n <= len(circled) else str(n)
+                label = '文件' if t.startswith(('[文件', '[PDF')) else '图片'
+                t = f'{t} [{label} {mark}，见下方]'
+            lines.append(f'[{stamp}] {customer}：{t}')
         # 不写「机器人已先回」和「引用这条消息回复…」（用户 2026-12-03 要求：怕被认出是外挂）；
         # 引用这条回复、或回「#编号 内容」仍然会发回群里并 @ 客户
         ok = self.m.send_text(target, '\n'.join(lines))
@@ -394,6 +409,8 @@ class CustomerDesk:
             log.warning('[助理] 群「%s」客户 %s 的消息转给 %s 失败', group, customer, target)
         else:
             log.info('[助理] 群「%s」客户 %s 的消息已转给值班同事 %s（#%s）', group, customer, target, tid)
+            for path in files:
+                self.m.send_file(target, path)
         return ok
 
     def _format_items(self, who, items):

@@ -866,6 +866,10 @@ class GroupMessenger:
         self.sent.append((who, text, at))
         return True
 
+    def send_file(self, who, path):
+        self.sent.append((who, 'file', path))
+        return True
+
 
 def _group_desk(clock, overrides=None):
     from assistant.group import GroupDesk
@@ -925,6 +929,27 @@ def test_group_reply_forwarded_to_duty_and_relayed_back_with_at(tmp_path):
     # 没设值班同事：不转
     settings.configure(overrides={'CUSTOMER_FORWARD_TARGET': '', 'OWNER_NOTIFY_TARGET': ''})
     assert desk.forward_group('EWE群', '李四', ['在吗'], clock.t) is False
+
+
+def test_vision_url_and_group_image_forwarded(tmp_path):
+    from assistant.media_reader import api_base
+    # 配置里填成了完整地址：不能再拼一次 /chat/completions
+    assert api_base('https://api.siliconflow.cn/v1/chat/completions/') == 'https://api.siliconflow.cn/v1'
+    assert api_base('https://api.siliconflow.cn/v1/') == 'https://api.siliconflow.cn/v1'
+    clock = Clock()
+    m, gdesk, timers = _group_desk(clock, {'CUSTOMER_FORWARD_TARGET': '美杜莎Heidi',
+                                           'CUSTOMER_FORWARD_DUAL_TIME': False})
+    desk = CustomerDesk(m, clock=clock, sleeper=lambda s: None,
+                        state_path=str(tmp_path / 'state.json'), scheduler=_now_scheduler)
+    gdesk.on_replied = desk.forward_group
+    gdesk.ack_writer = lambda ctx, new: '收到，我帮您看一下～'
+    gdesk.on_message('EWE群', '张三', '这个什么价？')
+    gdesk.on_message('EWE群', '张三', '[图片：一罐奶粉]', media='C:/m/1.jpg')
+    clock.t += 31
+    timers[0][1]()
+    note = m.sent[1][1]
+    assert '张三：[图片：一罐奶粉] [图片 ①，见下方]' in note
+    assert m.sent[2] == ('美杜莎Heidi', 'file', 'C:/m/1.jpg')
 
 
 def test_emoji_caption_from_message_xml(monkeypatch):
@@ -1065,10 +1090,14 @@ def test_group_hook_in_integration(tmp_path, monkeypatch):
     assert integration.on_group_message(img, 'EWE 客服群', '张三', '') is True       # 图片不丢
     assert integration._S.group._pending[('EWE 客服群', '张三')]['texts'] == ['[图片]']
     # 表情先识图：按意思交给 AI
-    monkeypatch.setattr(integration, 'read_media_message', lambda msg: '[表情：打招呼（Hello）]')
+    monkeypatch.setattr(integration, 'read_media', lambda msg: ('[表情：打招呼（Hello）]', 'C:/e.gif'))
     emo = types.SimpleNamespace(type='emotion')
     integration.on_group_message(emo, 'EWE 客服群', '李四', '')
-    assert integration._S.group._pending[('EWE 客服群', '李四')]['texts'] == ['[表情：打招呼（Hello）]']
+    p = integration._S.group._pending[('EWE 客服群', '李四')]
+    assert p['texts'] == ['[表情：打招呼（Hello）]'] and p['media'] == [None]   # 表情不转原件
+    monkeypatch.setattr(integration, 'read_media', lambda msg: ('[图片：奶粉]', 'C:/m/2.jpg'))
+    integration.on_group_message(img, 'EWE 客服群', '李四', '')
+    assert p['media'] == [None, 'C:/m/2.jpg']                                   # 图片原件留着转给同事
     assert integration.on_group_message(img, '别的群', '张三', '你好') is False      # 不管的群：原逻辑
     assert integration.bypass_legacy_features('EWE 客服群')                         # 不走陪聊功能
     # 会话列表里匹配前缀的群自动加监听
