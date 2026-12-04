@@ -980,14 +980,20 @@ def workbuddy_web():
         return jsonify({'error': '找不到 codebuddy 命令。请先安装：npm install -g @tencent-ai/codebuddy-code，再运行一次 codebuddy 登录'}), 400
     env = dict(os.environ, CODEBUDDY_SKIP_GIT_BASH_CHECK='1')
     title = 'CodeBuddy 对话网页 - ' + os.path.basename(d) + '（关掉这个窗口就停止）'
+    # 放行的插件（WorkBuddy 专家页「允许专家用的外部插件」）：网页里接着说话时专家也能用
+    from assistant.workbuddy import web_launch_args
+    extra = web_launch_args(cfg.get('WORKBUDDY_MCP_ALLOW') or [],
+                            home=str(cfg.get('WORKBUDDY_HOME') or '').strip() or None,
+                            out_dir=os.path.join(root, 'workbuddy_mcp'))
     try:
         if os.name == 'nt':
             # 新开一个控制台窗口：用户能看到它在运行，关掉窗口就停
             # 整串交给 cmd：/c 后面整体加一层引号，cmd 会去掉首尾这对引号，里面 exe 的引号保留
-            p = subprocess.Popen(f'cmd /c "title {title} && "{exe}" --serve --open"', cwd=d, env=env,
+            more = ''.join(f' {a}' if a.startswith('--') else f' "{a}"' for a in extra)
+            p = subprocess.Popen(f'cmd /c "title {title} && "{exe}" --serve --open{more}"', cwd=d, env=env,
                                  creationflags=getattr(subprocess, 'CREATE_NEW_CONSOLE', 0))
         else:
-            p = subprocess.Popen([exe, '--serve', '--open'], cwd=d, env=env)
+            p = subprocess.Popen([exe, '--serve', '--open'] + extra, cwd=d, env=env)
     except OSError as e:
         return jsonify({'error': f'启动 codebuddy 失败：{e}'}), 500
     _wb_web_procs[d] = p
@@ -4772,7 +4778,7 @@ if __name__ == '__main__':
     print("\033[90m        → 解决: 重启一次微信\033[0m")
     print("")
     print("\033[90m   问题2: 导入配置后出现404心跳报错日志\033[0m")
-    print("\033[90m        → 解决: 重启一次桌面上的启动机器人.bat\033[0m")
+    print("\033[90m        → 解决: 关掉这个窗口，重新双击程序文件夹里的「启动.bat」\033[0m")
     print("")
     print("\033[32m━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\033[0m")
     

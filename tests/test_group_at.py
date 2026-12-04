@@ -10,7 +10,7 @@ import pytest
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from assistant import settings  # noqa: E402
-from assistant.group_at import GroupAtDesk, SHARED, at_wxids, strip_mention  # noqa: E402
+from assistant.group_at import GroupAtDesk, SHARED, at_wxids, mentions_me, strip_mention  # noqa: E402
 from assistant.schedule import ScheduleDesk  # noqa: E402
 
 ME = 'wxid_bot'
@@ -386,3 +386,34 @@ def test_expert_images_prefer_local_full(tmp_path):
     assert p == os.path.join(str(tmp_path), '1.jpg')
     p = w.FetchImageOriginal('g@chatroom', {'kind': 'image', 'local_id': 2}, save_dir=str(tmp_path))
     assert p == os.path.join(str(tmp_path), '2.jpg')
+
+
+def test_mention_with_space_in_name_and_newline():
+    # 2026-12-04 实机：「@A0喵喵代发 澳洲直邮代购」后面是换行，名字中间有空格，以前只去掉了前半截
+    name = ['A0喵喵代发 澳洲直邮代购']
+    text = '@A0喵喵代发 澳洲直邮代购\n跟单文员：把这三个客户整理到 sheet'
+    assert strip_mention(text, name) == '跟单文员：把这三个客户整理到 sheet'
+    assert mentions_me(text, name)
+    assert mentions_me('@A0喵喵代发 澳洲直邮代购\u2005在吗', name)
+    assert not mentions_me('@A0喵喵代发 澳洲直邮代购的人呢', name)    # 名字后面紧跟别的字不算
+    assert not mentions_me('跟单文员：整理一下', name)
+
+
+def test_custom_wechat_id_prefix_removed():
+    import wxbot
+
+    class Chat:
+        _wxid = '123@chatroom'
+        who = '喵喵整理订单群'
+
+    class Db:
+        def nickname_map(self, refresh=False):
+            return {'bennyzhou88': 'benny'}
+
+        def get_self_info(self):
+            return {'nick_name': 'A0'}
+
+    row = {'local_id': 1, 'type': '文本', 'sender_id': 7, 'sender_username': 'bennyzhou88',
+           'content': 'bennyzhou88:\n@A0喵喵代发 澳洲直邮代购\n跟单文员：整理', 'create_time': 0}
+    m = wxbot.WxMessage(row, Chat(), Db(), None, 'wxid_bot', self_ids={'2'})
+    assert m.content.startswith('@A0喵喵代发') and m.sender_wxid == 'bennyzhou88'

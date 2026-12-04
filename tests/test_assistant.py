@@ -1567,3 +1567,17 @@ def test_workbuddy_mcp_config_from_workbuddy_home(tmp_path):
                                   'WORKBUDDY_MCP_ALLOW': ['off']})
     assert '--mcp-config' not in wb.build_args('cb')
     settings.configure()
+
+
+def test_workbuddy_web_launch_args(tmp_path):
+    import json
+    from assistant import workbuddy as wb
+    home = tmp_path / 'wbhome'
+    home.mkdir()
+    (home / 'mcp.json').write_text(json.dumps({'mcpServers': {'google-drive': {'command': 'npx'}}}), encoding='utf-8')
+    out = tmp_path / 'out'
+    args = wb.web_launch_args(['google-drive'], home=str(home), out_dir=str(out))
+    st = json.load(open(args[args.index('--settings') + 1], encoding='utf-8'))
+    assert st['permissions']['allow'] == ['DeferExecuteTool(mcp__google-drive__*)']
+    assert 'google-drive' in json.load(open(args[args.index('--mcp-config') + 1], encoding='utf-8'))['mcpServers']
+    assert wb.web_launch_args([], home=str(home), out_dir=str(out)) == []

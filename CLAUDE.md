@@ -200,7 +200,8 @@
 
 ## 启动.bat 代替 Run.exe（2026-12-04 用户要求，v2026.12.4.11）
 - 用户启动时看到「版本完全免费->倒卖死全家」。来源：原作者 fanyuantaier 的 Run.exe（10 KB .NET 启动器），内嵌 bat 每字节 XOR 0x25，所以 grep 搜不到。它每次升级 pip、装依赖、按 3.9~3.12 装 libs 里的 wxautox4（仓库没有 libs）、跑不存在的 updater.py，最后 `python config_editor.py`。
-- 换成明文 `启动.bat`（UTF-8 无 BOM + CRLF，第一行 ASCII 再 chcp 65001）：找 python / py -3 → `requirements.txt` 和 `workspace/requirements.installed.txt` 不同才 pip 装（阿里+清华镜像）→ `python config_editor.py`，出错 pause。`__init__.py`、MANIFEST.in、文档里的 Run.exe/Run.bat 都改了。
+- v2026.12.4.16：机器人电脑实测 UTF-8 + `chcp 65001` 的 bat 会把中文注释错位当命令执行（报「…依赖变了) is not recognized」）；GBK 在 UTF-8 控制台又乱码。现在 `启动.bat` **只能有 ASCII**（找 python / py -3 → `tools/launch.py`），中文提示、比对 requirements、pip 装依赖、起 config_editor 都在 `tools/launch.py`。
+- 原先换成明文 `启动.bat`（UTF-8 无 BOM + CRLF，第一行 ASCII 再 chcp 65001）：找 python / py -3 → `requirements.txt` 和 `workspace/requirements.installed.txt` 不同才 pip 装（阿里+清华镜像）→ `python config_editor.py`，出错 pause。`__init__.py`、MANIFEST.in、文档里的 Run.exe/Run.bat 都改了。
 
 ## 用户列表从微信选人（2026-12-04 用户要求，v2026.12.4.12）
 - 「用户列表」（LISTEN_LIST）昵称框加 `list="listenSuggest"`，`initListenSuggest` 在 `#listen-list` 上委托 input 事件，调 `/wechat_people?q=&gq=` 同时提示联系人（显示名=备注优先）和群。新加的行同样生效。
@@ -215,6 +216,13 @@
 - `WORKBUDDY_MCP_ALLOW`（插件名列表，默认空）→ `workbuddy.mcp_allow_rules` → `build_args` 加 `--settings`（开了跳过确认时不加）。配置页 WorkBuddy 专家页「允许专家用的外部插件」（`/workbuddy_experts` 的 `mcp_allow`；`mcp_known` 读 `~/.workbuddy/mcp.json` 等的插件名，跳过 disabled，只读名字）；输入框可直接贴 `mcp__名字__工具`。用机器人自己的 `default_runner` 实测：放行 demo 返回 4711，只放行 other 时 demo 仍失败。
 
 - v2026.12.4.15：开发机实测 `codebuddy -p` **不读** WorkBuddy 桌面版的 `~/.workbuddy/mcp.json`（用户在 WorkBuddy 里配好 google-drive，`-p` 里没有这个工具；`codebuddy mcp list` 也是空）。`workbuddy.mcp_config_file`：放行名单里、mcp.json 里开着的插件写成 `workspace/workbuddy_mcp/mcp.json`（不在专家工作目录里），`build_args` 加 `--mcp-config`（开了跳过确认也加）。google-drive 条目只有 command/args/env（GOOGLE_APPLICATION_CREDENTIALS 是凭据文件路径，不是密钥）。真 Drive 只读实测：没放行「被拒绝」，放行后找到 6 个文件。
+
+## 点名专家不生效（2026-12-04 实机，v2026.12.4.16）
+- 实机：员工群里「@A0喵喵代发 澳洲直邮代购（换行）跟单文员：把三个客户整理到 sheet」走了员工群旁听、默认专家。原因：① 自定义微信号（bennyzhou88，不是 wxid_ 开头）的群消息正文前缀「bennyzhou88:\n」`_extract_prefix_sender` 认不出，没去掉；② 读不到 atuserlist 时没有后备；③ `strip_mention` 按空格切，机器人名字中间有空格只去掉前半截，「澳洲直邮代购」挡在点名前面。
+- 修：`WxMessage.__init__` 群消息前缀等于行里的 `sender_username` 就去掉（拿不到 sender_username 时按微信号规则 `[A-Za-z][A-Za-z0-9_-]{5,19}`）；`group_at.mentions_me`（正文含「@名字」后跟 \u2005/空格/换行/结尾）做 at 后备；`strip_mention` 先整段去掉完整名字。开发机真实数据：15 个群 1044 条、43 个自定义微信号的人，前缀残留 0。
+- 「查看对话网页」：`workbuddy.web_launch_args` 把放行规则写 `workspace/workbuddy_mcp/settings.json`、插件写 mcp.json，`/workbuddy_web` 启动 `--serve` 时带上（经过 cmd，所以用文件路径）。文件形式的 `--settings` 用假表格编号实测通过（返回「Requested entity was not found」= 权限已过）。
+- 用户问能否改成 `-p -y`：解释了风险（微信里的人都能间接让专家执行任意命令），没替用户打开；开关仍是 config.py 的 `WORKBUDDY_SKIP_PERMISSIONS`。
+- `tools/sheets_append.py`（用户要的不依赖插件的写表脚本，gspread + 服务账号）没提交。
 
 ## 性能（2026-12-04 用户要求，v2026.12.4.1）
 - 实测 CodeBuddy 只回一个字也要 7～8 秒（偶尔 29 秒），是它自己的启动+模型，代码改不了。同事消息默认合并等 20 秒（配置页每人可改）。

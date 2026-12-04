@@ -67,11 +67,25 @@ def at_wxids(msg):
     return [x.strip() for x in m.group(1).split(',') if x.strip()]
 
 
+def mentions_me(text, self_names=()):
+    """正文里写了「@机器人名字」（读不到 @ 名单时的后备：手打的 @、或库里没记 atuserlist）。"""
+    text = text or ''
+    return any(re.search('@' + re.escape(n) + r'(?:[  \n]|$)', text) for n in self_names if n)
+
+
 def strip_mention(text, self_names=()):
     """去掉 @机器人 的那一段（「@A0喵喵代发 澳洲直邮代购 」）。认不出是哪段就去掉第一段。"""
     text = strip_timestamp(text or '')
     names = [n for n in self_names if n]
     hit = False
+    # 名字里带空格（「A0喵喵代发 澳洲直邮代购」）时下面按空格切会只去掉前半截，先整段去掉
+    for n in sorted(names, key=len, reverse=True):
+        m = re.search('@' + re.escape(n) + r'(?:[  \n]|$)', text)
+        if m:
+            text = text[:m.start()] + text[m.end():]
+            hit = True
+    if hit:
+        return text.strip()
     for m in list(_AT_TOKEN.finditer(text)):
         if m.group(1).strip() in names:
             text = text.replace(m.group(0), '', 1)
@@ -194,7 +208,8 @@ class GroupAtDesk:
                 if self._mark(key):
                     self.spawn(lambda o=owner, t=it.get('text'): self.schedules.handle(o, [t]))
                 continue
-            at_me = msg is not None and self.self_wxid in at_wxids(msg)
+            at_me = (msg is not None and self.self_wxid in at_wxids(msg)) or \
+                mentions_me(it.get('text') or '', self.self_names)
             if not at_me:
                 if emp and self._mark(key):
                     self._add_batch(uname, group, it)      # 员工群：不 @ 的也攒起来交给专家看

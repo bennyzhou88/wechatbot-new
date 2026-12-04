@@ -1,6 +1,6 @@
 # 微信小秘
 
-![版本](https://img.shields.io/badge/版本-v2026.12.4.15-2ea44f)
+![版本](https://img.shields.io/badge/版本-v2026.12.4.16-2ea44f)
 ![平台](https://img.shields.io/badge/平台-Windows%2010%2F11-0078d6)
 ![微信](https://img.shields.io/badge/微信-4.1.12%2B-07c160)
 ![许可证](https://img.shields.io/badge/许可证-GPL--3.0-blue)
@@ -146,6 +146,7 @@ flowchart LR
 
 版本号格式是 **v年.月.日.序号**：当天每更新一次，序号加 1。
 
+- **v2026.12.4.16**：① 群里自定义微信号（如 bennyzhou88）发的消息，正文前面的「bennyzhou88:」没去掉，加上机器人名字里有空格，「@机器人 跟单文员：……」认不出是 @ 它、也认不出点名，交给了默认专家——都修了；读不到 @ 名单时也按正文里的「@机器人名字」认。② 「启动.bat」开头报一行中文乱码错误：.bat 里只留英文，中文提示和装依赖改由 tools/launch.py 做。③ 配置页「查看对话网页」打开的 CodeBuddy 也带上放行的插件（以前在网页里接着说话，专家用 Google Drive 仍被拒绝）。
 - **v2026.12.4.15**：放行的插件会从 WorkBuddy 桌面版的配置里一起带给专家（后台的 CodeBuddy 自己不读 WorkBuddy 里配的插件）。开发机实测：WorkBuddy 里配好 Google Drive、配置页放行 google-drive 后，专家能只读列出 Drive 文件；没放行时仍拒绝。
 - **v2026.12.4.14**：配置页「WorkBuddy 专家」新增「允许专家用的外部插件（MCP）」：加上的插件（如 google-drive）专家在后台能直接用，没加的仍然拒绝（以前一律报 DeferExecuteTool 权限错误）。
 - **v2026.12.4.13**：群里交给专家的图片，本机有大图就直接用大图放进专家的文件夹；点开原图没等到时再读一次本地。以前常给缩略图，专家自己去微信缓存目录找原图，那在它的文件夹外面，后台运行时会被 CodeBuddy 拒绝（ViewImage/PowerShell 权限报错）。

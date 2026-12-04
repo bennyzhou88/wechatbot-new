@@ -861,6 +861,15 @@ class WxMessage:
 
         content = _to_text(row.get("content"))
         prefix = self._extract_prefix_sender(content)
+        if prefix is None and self._is_group and self.attr != "self":
+            # 自己改过的微信号（如 bennyzhou88）不是 wxid_ 开头，上面的规则认不出，
+            # 前缀「bennyzhou88:\n」会留在正文里，挡住「@机器人」和「跟单文员：」（2026-12-04 实机）
+            su = str(row.get("sender_username") or "").strip()
+            if su and content.startswith(su + ":\n"):
+                prefix = su
+            elif not su:
+                m = re.match(r"^([A-Za-z][A-Za-z0-9_-]{5,19}):\n", content)
+                prefix = m.group(1) if m else None
         self.sender_wxid = self._resolve_sender_wxid(row, prefix)
         self.sender = self._resolve_sender(sender_id, prefix)
         self.content = self._clean_content(content, prefix, type_cn)

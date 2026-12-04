@@ -61,7 +61,37 @@ def mcp_allow_rules(names):
     return out
 
 
-def mcp_config_file(names):
+def _write_if_changed(path, text):
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        old = open(path, encoding='utf-8').read() if os.path.exists(path) else None
+        if old != text:
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write(text)
+        return path
+    except Exception as e:
+        log.warning('[助理] 写 WorkBuddy 插件配置失败：%s', e)
+        return None
+
+
+def web_launch_args(names, home=None, out_dir=None):
+    """配置页「查看对话网页」（codebuddy --serve）也要同样放行、带上插件：
+    用户在网页里接着跟专家说话时，专家用插件同样会被拒绝（2026-12-04 实机）。
+    那条命令要经过 cmd，JSON 写进文件再传路径。"""
+    args = []
+    rules = mcp_allow_rules(names)
+    if rules and out_dir:
+        p = _write_if_changed(os.path.join(out_dir, 'settings.json'),
+                              json.dumps({'permissions': {'allow': rules}}, indent=1))
+        if p:
+            args += ['--settings', p]
+    mcp = mcp_config_file(names, home=home, out_dir=out_dir)
+    if mcp:
+        args += ['--mcp-config', mcp]
+    return args
+
+
+def mcp_config_file(names, home=None, out_dir=None):
     """放行的插件里、在 WorkBuddy 桌面版配置（~/.workbuddy/mcp.json）里开着的，写成一份
     --mcp-config 文件，返回路径；没有返回 None。
 
@@ -70,7 +100,8 @@ def mcp_config_file(names):
     names = [n for n in (names or []) if MCP_NAME.fullmatch(str(n or ''))]
     if not names:
         return None
-    home = str(settings.get('WORKBUDDY_HOME') or '').strip() or os.path.join(os.path.expanduser('~'), '.workbuddy')
+    home = home or str(settings.get('WORKBUDDY_HOME') or '').strip() or \
+        os.path.join(os.path.expanduser('~'), '.workbuddy')
     try:
         with open(os.path.join(home, 'mcp.json'), encoding='utf-8') as f:
             servers = (json.load(f) or {}).get('mcpServers') or {}
@@ -81,16 +112,7 @@ def mcp_config_file(names):
     if not picked:
         return None
     text = json.dumps({'mcpServers': picked}, ensure_ascii=False, indent=1)
-    path = os.path.join(settings.work_dir('workbuddy_mcp'), 'mcp.json')
-    try:
-        old = open(path, encoding='utf-8').read() if os.path.exists(path) else None
-        if old != text:
-            with open(path, 'w', encoding='utf-8') as f:
-                f.write(text)
-    except Exception as e:
-        log.warning('[助理] 写 WorkBuddy 插件配置失败：%s', e)
-        return None
-    return path
+    return _write_if_changed(os.path.join(out_dir or settings.work_dir('workbuddy_mcp'), 'mcp.json'), text)
 
 
 def build_args(exe, expert=None, session_id=None, resume=False):
