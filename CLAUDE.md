@@ -202,6 +202,9 @@
 - 用户启动时看到「版本完全免费->倒卖死全家」。来源：原作者 fanyuantaier 的 Run.exe（10 KB .NET 启动器），内嵌 bat 每字节 XOR 0x25，所以 grep 搜不到。它每次升级 pip、装依赖、按 3.9~3.12 装 libs 里的 wxautox4（仓库没有 libs）、跑不存在的 updater.py，最后 `python config_editor.py`。
 - 换成明文 `启动.bat`（UTF-8 无 BOM + CRLF，第一行 ASCII 再 chcp 65001）：找 python / py -3 → `requirements.txt` 和 `workspace/requirements.installed.txt` 不同才 pip 装（阿里+清华镜像）→ `python config_editor.py`，出错 pause。`__init__.py`、MANIFEST.in、文档里的 Run.exe/Run.bat 都改了。
 
+## 用户列表从微信选人（2026-12-04 用户要求，v2026.12.4.12）
+- 「用户列表」（LISTEN_LIST）昵称框加 `list="listenSuggest"`，`initListenSuggest` 在 `#listen-list` 上委托 input 事件，调 `/wechat_people?q=&gq=` 同时提示联系人（显示名=备注优先）和群。新加的行同样生效。
+
 ## 性能（2026-12-04 用户要求，v2026.12.4.1）
 - 实测 CodeBuddy 只回一个字也要 7～8 秒（偶尔 29 秒），是它自己的启动+模型，代码改不了。同事消息默认合并等 20 秒（配置页每人可改）。
 - `check_inactive_users` 以前在任何消息发送中（`is_sending_message`）都不分派；现在 `integration.takes_batch(who)` 为真（助理处理的角色）就不等，助理本来就在后台线程里处理，发送仍排队。

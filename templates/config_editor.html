@@ -1949,7 +1949,7 @@ a:hover { color: #06ad56 !important; }
                 const div = document.createElement('div');
                 div.className = 'entry';
                 div.innerHTML = `
-                    <input type="text" name="nickname" placeholder="微信昵称" required>
+                    <input type="text" name="nickname" placeholder="微信昵称/备注或群名（打字会提示）" list="listenSuggest" autocomplete="off" required>
                     <select name="prompt_file" required>
                         <option value="">-- 选择Prompt文件 --</option>
                         {% for file in prompt_files %}
@@ -2263,6 +2263,41 @@ a:hover { color: #06ad56 !important; }
                     }, 350);
                 });
             }
+
+            // ---------------- 用户列表：昵称框打字时从微信里提示联系人和群 ----------------
+            (function initListenSuggest() {
+                const box = document.getElementById('listen-list');
+                const dl = document.getElementById('listenSuggest');
+                const status = document.getElementById('listenSuggestStatus');
+                if (!box || !dl) return;
+                let timer = null, lastQ = '';
+                box.addEventListener('input', ev => {
+                    const input = ev.target;
+                    if (!input || input.name !== 'nickname') return;
+                    clearTimeout(timer);
+                    const q = input.value.trim();
+                    if (!q || q === lastQ) return;
+                    timer = setTimeout(async () => {
+                        lastQ = q;
+                        try {
+                            const res = await fetch('/wechat_people?q=' + encodeURIComponent(q) + '&gq=' + encodeURIComponent(q));
+                            const data = await res.json().catch(() => ({}));
+                            if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+                            dl.innerHTML = '';
+                            (data.contacts || []).forEach(c => {
+                                const extra = [];
+                                if (c.nick && c.nick !== c.name) extra.push('昵称：' + c.nick);
+                                if (c.wecom) extra.push('企业微信');
+                                dl.appendChild(new Option(extra.join(' · ') || '联系人', c.name));
+                            });
+                            (data.group_names || []).forEach(g => dl.appendChild(new Option('群', g.name)));
+                            if (status) status.style.color = '';
+                        } catch (err) {
+                            if (status) { status.textContent = '从微信读联系人失败：' + err.message; status.style.color = '#e53935'; }
+                        }
+                    }, 350);
+                });
+            })();
 
             // ---------------- WorkBuddy 专家：勾选可用专家、选默认专家、测试，改完立即生效 ----------------
             (function initWorkBuddy() {
@@ -4741,7 +4776,7 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
                             {% set HISTORY_STYLE_USERS = config.HISTORY_STYLE_USERS or [] %}
                             {% for item in config.LISTEN_LIST %}
                             <div class="entry">
-                                <input type="text" name="nickname" value="{{ item[0] }}" placeholder="微信昵称" required>
+                                <input type="text" name="nickname" value="{{ item[0] }}" placeholder="微信昵称/备注或群名（打字会提示）" list="listenSuggest" autocomplete="off" required>
                                 <select name="prompt_file" required>
                                     <option value="">-- 选择Prompt文件 --</option>
                                     {% for file in prompt_files %}
@@ -4758,7 +4793,9 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
                             </div>
                             {% endfor %}
                         </div>
+                        <datalist id="listenSuggest"></datalist>
                         <button type="button" onclick="addEntry()" style="margin-top:10px;">添加用户</button>
+                        <small id="listenSuggestStatus" style="margin-left:8px;">打几个字会从这套程序管的微信里列出匹配的联系人和群（名字是机器人看到的：有备注用备注）。</small>
                     </div>
 
                     <div class="form-group">
