@@ -4,11 +4,11 @@
 
 ## 用户与协作方式
 - 用户不是程序员，用中文交流。需要**一步一步、能直接照做**的指导（点哪里、粘贴什么），不要只给概念。
-- **2026-12-01 起转到本地开发**：程序目录就是本仓库 `D:\AI工作区\github\wechatbot-work`（git 仓库，`bennyzhou88/wechatbot-work`，`main` 分支）。用户直接在这里双击 `Run.exe` 运行机器人。旧的 `D:\AI工作区\WechatBot\...` 目录在这台电脑上不存在。
+- **2026-12-01 起转到本地开发**：程序目录就是本仓库 `D:\AI工作区\github\wechatbot-work`（git 仓库，`bennyzhou88/wechatbot-work`，`main` 分支）。用户直接在这里双击 `启动.bat` 运行机器人（v2026.12.4.11 前是 Run.exe）。旧的 `D:\AI工作区\WechatBot\...` 目录在这台电脑上不存在。
 - 旧仓库 `bennyzhou88/wechatbot-new` 的 `claude/intelligent-darwin-x6npz4` 分支已不再使用。
 - **没有一键更新了**（2026-12-02 用户要求删除 `一键更新.bat` 和 `tools/update.py`）。改完代码直接提交、推送到 GitHub；代码靠 Syncthing 同步到运行机器人的电脑，用户重启机器人即生效（见「运行环境」）。
 - ⚠️ `config.py` 被 git 跟踪，用户会在里面填 API Key 和微信名单。**绝不要 `git add config.py` / `git commit -a`**，提交时只添加具体改动的文件。
-- 根目录 `__init__.py` 被导入时会启动 `Run.exe`；已加判断，pytest 下不启动（否则测试会卡住，还会真的拉起配置页和 bot.py）。
+- 根目录 `__init__.py` 被导入时会运行 `启动.bat`；已加判断，pytest 下不启动（否则测试会卡住，还会真的拉起配置页和 bot.py）。
 
 ## 业务需求（用户原话整理）
 1. **客服前台**：客户不固定，经常有新客户加好友。客户发消息时，机器人只回"在的/请稍等"这类话，避免没人回；**具体业务一律由真人答复**。
@@ -197,6 +197,10 @@
 - 只取 `memory/forgetting.py`（原样）和 `memory/store.py`（改过）放进 `vl_memory/`（含 LICENSE，上游 16596b8）。store 改动：不 import 上游 config（会和我们的 config.py 撞名），`MemoryStore(db_path, embed=callable)`；去掉 reflect/NO_PROXY；BM25 词频 bug（//2 让单次出现记 0 分）；**排序改成相关度优先**（只给沾边的记忆排名、RRF k 60→5、重要度 0.5+…、被想起次数加成封顶 10 次）——上游公式下搜「悉尼」排第一的是重要度高的「女儿叫朵朵」；换向量模型维度不同时退回 n-gram。
 - `vl_memory_bridge.py`：`VL_MEMORY_ENABLE`（默认 False，`settings.get` 在机器人里是动态读，切换立即生效）关着时 `render_memories_block` 返回空、`remember` 不记（`force=True` 给记忆库页手工写入）；写记忆走后台线程队列；向量 `VL_EMBED_BASE_URL/API_KEY/MODEL` 调 `/embeddings`，失败 5 分钟内不再试；库在 `workspace/vl_memory/<名字>.db`（不同步）。bot.py 三处调用没改（写记忆还要原版「启用记忆记录功能」开着）。
 - 配置页：「核心记忆管理」顶上开关（`/vl_memory_enable`）+ 链接 `/vl_memory`；模型服务商 `SLOTS['embed']`，模型标「（向量）」（`is_embedding`，排除 rerank），`/test_model` 带 `embed: true` 调 /embeddings 回维度。开发机实测硅基流动 BAAI/bge-m3：「你什么时候去澳洲？」→「下周三要飞悉尼出差」等 4 问全对，每次 0.15~0.25 秒。⏳ 没在真实陪聊里跑过。
+
+## 启动.bat 代替 Run.exe（2026-12-04 用户要求，v2026.12.4.11）
+- 用户启动时看到「版本完全免费->倒卖死全家」。来源：原作者 fanyuantaier 的 Run.exe（10 KB .NET 启动器），内嵌 bat 每字节 XOR 0x25，所以 grep 搜不到。它每次升级 pip、装依赖、按 3.9~3.12 装 libs 里的 wxautox4（仓库没有 libs）、跑不存在的 updater.py，最后 `python config_editor.py`。
+- 换成明文 `启动.bat`（UTF-8 无 BOM + CRLF，第一行 ASCII 再 chcp 65001）：找 python / py -3 → `requirements.txt` 和 `workspace/requirements.installed.txt` 不同才 pip 装（阿里+清华镜像）→ `python config_editor.py`，出错 pause。`__init__.py`、MANIFEST.in、文档里的 Run.exe/Run.bat 都改了。
 
 ## 性能（2026-12-04 用户要求，v2026.12.4.1）
 - 实测 CodeBuddy 只回一个字也要 7～8 秒（偶尔 29 秒），是它自己的启动+模型，代码改不了。同事消息默认合并等 20 秒（配置页每人可改）。

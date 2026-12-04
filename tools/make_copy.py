@@ -39,7 +39,7 @@ def main():
             print('    ' + p)
     if r['creating']:
         print('\n接下来：')
-        print('  1. 双击副本文件夹里的 Run.exe，打开它的配置页（http://localhost:%s/）' % r['port'])
+        print('  1. 双击副本文件夹里的 启动.bat，打开它的配置页（http://localhost:%s/）' % r['port'])
         print('  2. 左侧「微信账号」→「识别电脑上正在运行的微信」→ 选这套要管的号')
         print('  3. 检查「用户列表」、领导、值班同事——这些是从主程序复制来的，改成第二个号的人')
         print('  4. 主程序的配置页也要在「微信账号」里选好它自己的号')

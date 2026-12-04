@@ -3795,7 +3795,7 @@ a:hover { color: #06ad56 !important; }
                 const result = await response.json();
                 if (response.ok) {
                     alert(result.message || '配置导入成功！');
-                    alert('✅ 导入已成功！\n\n💡 建议重启一次Run.bat\n\n原因：如果旧配置的端口不是5000，\n或修改了其他启动配置，\n需要重启Run.bat才能生效。');
+                    alert('✅ 导入已成功！\n\n💡 建议重启一次启动.bat\n\n原因：如果旧配置的端口不是5000，\n或修改了其他启动配置，\n需要重启启动.bat才能生效。');
                     closeImportModal();
                     window.location.reload();
                 } else {
@@ -3853,7 +3853,7 @@ a:hover { color: #06ad56 !important; }
                         message += '\n\n备份位置: ' + result.backup_location;
                     }
                     alert(message);
-                    alert('✅ 导入已成功！\n\n💡 建议重启一次Run.bat\n\n原因：如果旧配置的端口不是5000，\n或者修改了其他启动配置，\n需要重启Run.bat才能生效。');
+                    alert('✅ 导入已成功！\n\n💡 建议重启一次启动.bat\n\n原因：如果旧配置的端口不是5000，\n或者修改了其他启动配置，\n需要重启启动.bat才能生效。');
                     closeImportModal();
                     window.location.reload();
                 } else {
@@ -6151,7 +6151,7 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
         <div style="background-color: var(--vl-bg-1); width: 90%; max-width: 550px; margin: 10vh auto; padding: 25px; border-radius: 8px; box-shadow: 0 5px 15px rgba(0,0,0,0.3);">
             <h3 style="margin-top:0; border-bottom: 1px solid var(--vl-line-soft); padding-bottom:10px;">
                 导入数据
-                <span style="font-size: 14px; color: #f44336; font-weight: bold;">（导入后必须重启Run.bat生效！！！）</span>
+                <span style="font-size: 14px; color: #f44336; font-weight: bold;">（导入后必须重启启动.bat生效！！！）</span>
             </h3>
             
             <!-- 导入类型选择 -->
