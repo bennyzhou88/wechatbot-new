@@ -273,6 +273,7 @@ def _make_group_at(wx, db):
         recent=lambda u, since, limit: wx.GetRecentItems(u, since_ts=since, limit=limit),
         download=lambda u, item, d: wx.DownloadItemMedia(u, item, save_dir=d),
         fetch_original=_fetch_original(wx),
+        quoted=(lambda u, item: wx.GetQuotedItem(u, item)) if hasattr(wx, 'GetQuotedItem') else None,
         self_wxid=wxid, self_names=names,
         # 监听名单里、又不是客户群的群：归原来的陪聊逻辑管（它自己会回 @），这里不插手
         skip_group=lambda name: name in _S.user_names and not group_matches(name))

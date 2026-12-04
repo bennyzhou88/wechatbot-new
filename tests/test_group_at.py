@@ -22,7 +22,7 @@ GN = '喵喵整理订单群'
 def _cfg(tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, 'config', types.ModuleType('config'))
     settings.configure(overrides={
-        'ASSISTANT_ENABLE': True, 'GROUP_AT_ENABLE': True, 'GROUP_AT_WAIT_SECONDS': 0,
+        'ASSISTANT_ENABLE': True, 'GROUP_AT_ENABLE': True, 'GROUP_AT_QUIET_SECONDS': 0,
         'WORK_COLLEAGUE_LIST': ['benny'], 'GROUP_STAFF_LIST': ['美杜莎Heidi'],
         'LEADER_LIST': [], 'DUTY_COLLEAGUE_OPTIONS': [], 'CUSTOMER_FORWARD_TARGET': '',
         'ASSISTANT_WORK_DIR': str(tmp_path / 'ws')})
@@ -190,7 +190,7 @@ class Clock:
 
 def _emp_desk(tmp_path, monkeypatch=None):
     settings.configure(overrides={
-        'ASSISTANT_ENABLE': True, 'GROUP_AT_ENABLE': True, 'GROUP_AT_WAIT_SECONDS': 0,
+        'ASSISTANT_ENABLE': True, 'GROUP_AT_ENABLE': True, 'GROUP_AT_QUIET_SECONDS': 0,
         'WORK_COLLEAGUE_LIST': [], 'GROUP_STAFF_LIST': [], 'LEADER_LIST': [], 'DUTY_COLLEAGUE_OPTIONS': [],
         'CUSTOMER_FORWARD_TARGET': '', 'EMPLOYEE_GROUP_LIST': [GN], 'EMPLOYEE_GROUP_WAIT_SECONDS': 60,
         'EMPLOYEE_GROUP_MAX_WAIT_MINUTES': 5, 'GROUP_AT_ORIGINAL_MAX': 1,
@@ -243,6 +243,85 @@ def test_employee_group_archives_and_batches(tmp_path):
     store['items'].append(item(4, '路人丙', '@小秘 帮我查下', [ME], t=20))   # 员工群里人人都能 @
     desk.scan(rows(20), names)
     assert len(col.calls) == 2 and col.calls[1][1] == ['帮我查下']
+
+
+def test_at_then_quote_old_images(tmp_path):
+    """2026-12-04 实测：图片一小时前发的，@ 之后才接着引用「这张」「还有这张」；
+    取到的文件在微信缓存目录里（不在 save_dir）。专家要拿到这两张，并知道「这张」是哪张。"""
+    settings.configure(overrides={
+        'ASSISTANT_ENABLE': True, 'GROUP_AT_ENABLE': True, 'GROUP_AT_QUIET_SECONDS': 25,
+        'GROUP_AT_FOLLOW_MAX_SECONDS': 60, 'WORK_COLLEAGUE_LIST': [], 'GROUP_STAFF_LIST': [],
+        'LEADER_LIST': [], 'DUTY_COLLEAGUE_OPTIONS': [], 'CUSTOMER_FORWARD_TARGET': '',
+        'EMPLOYEE_GROUP_LIST': [GN], 'EMPLOYEE_GROUP_WAIT_SECONDS': 60, 'GROUP_AT_ORIGINAL_MAX': 0,
+        'ASSISTANT_WORK_DIR': str(tmp_path / 'ws')})
+    clock = Clock(10000.0)
+    m = Msgr()
+    col = FakeColleagues(str(tmp_path / 'col'))
+    cache = tmp_path / 'wechat_cache'
+    cache.mkdir()
+    img7 = item(7, 'Heidi 2', '[图片]', kind='image', t=10000 - 3640)
+    img8 = item(8, 'Heidi 2', '[图片]', kind='image', t=10000 - 3637)
+    other = item(16, 'Heidi 2', '[图片]', kind='image', t=10000 - 1840)
+    store = {'items': [img7, img8, other]}
+    later = [item(18, 'benny', '[引用消息] 这张', kind='quote', t=10020),
+             item(19, 'benny', '[引用消息] 还有这张', kind='quote', t=10029)]
+    refs = {18: img7, 19: img8}
+
+    def recent(u, since, limit):
+        return [x for x in store['items'] if x['time'] > since]
+
+    def download(u, x, d):                       # 真实情况：文件在微信自己的缓存里
+        p = cache / f"{x['local_id']}.jpg"
+        p.write_bytes(b'img')
+        return str(p)
+
+    def sleeper(s):                              # 等的时候他接着引用
+        clock.t += s
+        for x in list(later):
+            if x['time'] <= clock.t:
+                store['items'].append(x)
+                later.remove(x)
+    desk = GroupAtDesk(m, col, None, recent, download, ME, clock=clock, sleeper=sleeper,
+                       spawn=lambda fn: fn(), quoted=lambda u, x: refs.get(x['local_id']))
+    names = lambda u: GN  # noqa: E731
+    desk.scan(rows(1), names)
+    store['items'].append(item(17, 'benny', '@小秘 上面两张同行报价分析一下', [ME], t=10000))
+    desk.scan(rows(10000), names)
+    assert len(col.calls) == 1
+    who, msgs, speaker, ctx, files = col.calls[0]
+    assert '这张' in msgs[0] and '还有这张' in msgs[0]              # 接着说的算进任务
+    assert '引用 Heidi 2' in msgs[0] and '已存成文件' in msgs[0]
+    names_ = sorted(os.path.basename(f) for f in files)
+    assert names_ == ['16.jpg', '7.jpg', '8.jpg']                    # 一小时前的也在
+    assert all(os.path.dirname(f) != str(cache) for f in files)      # 都复制进了专家的目录
+    assert '..' not in msgs[0] and '..' not in ctx
+    # 员工群存档：附件复制进「附件」，不写缓存目录的相对路径
+    arch = os.path.join(col.work_dir(SHARED), '员工群资料', GN)
+    day = [f for f in os.listdir(arch) if f.endswith('.md')][0]
+    assert '..' not in open(os.path.join(arch, day), encoding='utf-8').read()
+    # 后面接着说的两句已经算进 @ 任务，员工群旁听不再交一遍
+    clock.t += 120
+    desk.scan(rows(10029), names)
+    assert len(col.calls) == 1
+
+
+def test_archive_copies_media_into_folder(tmp_path):
+    desk, m, col, store, clock, clicked = _emp_desk(tmp_path)
+    cache = tmp_path / 'cache'
+    cache.mkdir()
+
+    def download(u, x, d):
+        p = cache / f"{x['local_id']}.jpg"
+        p.write_bytes(b'big')
+        return str(p)
+    desk.download = download
+    desk.scan(rows(1), lambda u: GN)
+    store['items'].append(item(2, '路人甲', '[图片]', kind='image', t=11))
+    desk.scan(rows(11), lambda u: GN)
+    att = os.path.join(col.work_dir(SHARED), '员工群资料', GN, '附件')
+    assert os.listdir(att) == ['2.jpg']
+    md = [f for f in os.listdir(os.path.dirname(att)) if f.endswith('.md')][0]
+    assert '员工群资料' in open(os.path.join(os.path.dirname(att), md), encoding='utf-8').read()
 
 
 def test_passive_colleague_silent(tmp_path, monkeypatch):

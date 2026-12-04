@@ -93,7 +93,14 @@ DEFAULTS = {
     # @之后等几秒再处理（他可能接着补发图片或话），以及带给专家的群聊天往前看多少分钟
     'GROUP_AT_WAIT_SECONDS': 8,
     'GROUP_AT_CONTEXT_MINUTES': 30,
-    # 带给专家的图片/文件最多几个（最新的优先）
+    # （GROUP_AT_WAIT_SECONDS 从 v2026.12.4.5 起不用了）他 @ 完常常接着引用图片（实测隔了 20 秒）：
+    # 等到他停下 GROUP_AT_QUIET_SECONDS 秒没再发才交给专家，从 @ 算起最多等 GROUP_AT_FOLLOW_MAX_SECONDS 秒
+    'GROUP_AT_QUIET_SECONDS': 25,
+    'GROUP_AT_FOLLOW_MAX_SECONDS': 90,
+    # 聊天不够这么多条时往前补；图片/文件往前看几小时（「上面两张」常常是一个多小时前发的）
+    'GROUP_AT_MIN_LINES': 20,
+    'GROUP_AT_MEDIA_HOURS': 24,
+    # 带给专家的图片/文件最多几个（他引用的最先，然后最新的）
     'GROUP_AT_MAX_MEDIA': 9,
     # 交给专家的图片本机只有缩略图时，点开原图（会动微信界面），每次最多点几张；0 = 不点
     'GROUP_AT_ORIGINAL_MAX': 5,

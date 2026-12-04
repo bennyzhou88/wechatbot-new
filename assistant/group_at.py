@@ -5,8 +5,9 @@
   看消息里记的「@了谁」（消息 source 里的 <atuserlist>）有没有机器人这个号。群不用提前监听。
 * 谁能用：工作同事、领导、值班同事、群员工名单里的人（名字按机器人看到的，备注优先）；
   勾了「企业微信成员都算员工」时企业微信账号也算。客户 @ 不理（客户群照旧走客服应答）。
-* @之后等 GROUP_AT_WAIT_SECONDS 秒（他可能接着补发图片），再把群里最近 GROUP_AT_CONTEXT_MINUTES 分钟的
-  聊天和图片/文件一起交给专家，由专家按那句话判断用哪几张（用户选的「智能分析」）。
+* @之后等他停下 GROUP_AT_QUIET_SECONDS 秒（他常接着引用「这张」「还有这张」），把他接着说的算进任务，
+  再把群里最近 GROUP_AT_CONTEXT_MINUTES 分钟的聊天、GROUP_AT_MEDIA_HOURS 小时内的图片/文件（他引用的最先）
+  一起交给专家，由专家按那句话判断用哪几张（用户选的「智能分析」）。
 * 专家的记忆全公司共享（用户要求）：所有群的 @ 都记在同一个人名下（SHARED），每个专家一段对话。
 * 提醒：「@小秘 明天 9 点提醒我交报表」→ 到点发回这个群并 @他；「提醒大家」不 @人。
   等他回「确认」/数字选人时，不 @ 也认。
@@ -105,11 +106,14 @@ class GroupReply:
 class GroupAtDesk:
     def __init__(self, messenger, colleagues, schedules, recent, download, self_wxid,
                  self_names=(), skip_group=None, clock=time.time, sleeper=time.sleep, spawn=None,
-                 fetch_original=None):
+                 fetch_original=None, quoted=None):
         """recent(群 username, since_ts, limit) -> GetRecentItems 的项；download(群, 项, 目录) -> 路径
         self_wxid：机器人这个号的 wxid；self_names：它在群里可能被 @ 的名字（去掉 @ 那段用）
         skip_group(群名) -> True：这个群归原来的陪聊逻辑管，不处理。spawn(fn)：开线程（测试里同步跑）。
-        fetch_original(群, 项, 目录, 群名) -> 路径：本机只有缩略图时点开原图（会动界面）。"""
+        fetch_original(群, 项, 目录, 群名) -> 路径：本机只有缩略图时点开原图（会动界面）。
+        quoted(群, 引用项) -> 被引用的那条图片/文件的项（GetQuotedItem），没有返回 None。"""
+        self.quoted = quoted
+        self._claimed = set()         # 算进 @ 任务里的后续消息 (群, local_id)：员工群旁听不再交
         self.m = messenger
         self.colleagues = colleagues
         self.schedules = schedules
@@ -213,14 +217,59 @@ class GroupAtDesk:
                 return
         except Exception as e:
             log.warning('[助理] 群「%s」的定时任务处理出错：%s', group, e)
-        # 等他补发图片/话，再把最近的聊天一起交给专家
-        self.sleeper(max(0.0, settings.get_float('GROUP_AT_WAIT_SECONDS')))
-        context, files = self.context(uname, group, it)
+        # 等他补发图片/话（「这张」「还有这张」常常是 @ 之后接着引用的），他停下了再交给专家
+        follow = self._followups(uname, it)
+        context, files, saved = self.context(uname, group, it, follow)
+        root = self.colleagues.work_dir(SHARED)
+        task = text
+        if follow:
+            task += '\n他接着又说：\n' + '\n'.join(_line(x, saved.get(_key(x)), root, saved) for x in follow)
         try:
-            self.colleagues.handle(SHARED, [text], reply=GroupReply(self.m, group, sender),
+            self.colleagues.handle(SHARED, [task], reply=GroupReply(self.m, group, sender),
                                    speaker=f'{sender}（在群「{group}」里）', context=context, files=files)
         except Exception as e:
             log.error('[助理] 群「%s」里 %s 的任务出错：%s', group, sender, e, exc_info=True)
+
+    def _followups(self, uname, it):
+        """@ 之后同一个人接着发的消息：等到他停下 GROUP_AT_QUIET_SECONDS 秒没再发（从 @ 那条算起，
+        最多等 GROUP_AT_FOLLOW_MAX_SECONDS 秒），返回这些消息。它们算进这个任务，员工群旁听不再重复交。
+        实测 @ 完 20 秒才引用第一张图，所以不能只等几秒。"""
+        quiet = max(0.0, settings.get_float('GROUP_AT_QUIET_SECONDS'))
+        longest = max(quiet, settings.get_float('GROUP_AT_FOLLOW_MAX_SECONDS'))
+        start = self.clock()
+        at_t = it.get('time') or start
+        who = it.get('sender_wxid') or it.get('sender')
+        follow = []
+        for _ in range(30):
+            last = max([at_t] + [x.get('time') or 0 for x in follow])
+            until = min(last + quiet, at_t + longest)
+            now = self.clock()
+            if now >= until:
+                break
+            self.sleeper(min(until - now, 10.0))
+            try:
+                items = self.recent(uname, int(at_t) - 1, 60) or []
+            except Exception:
+                items = []
+            follow = [x for x in items if not x.get('self') and x.get('local_id') != it.get('local_id')
+                      and (x.get('sender_wxid') or x.get('sender')) == who
+                      and (x.get('time') or 0) >= at_t]
+        with self._lock:
+            for x in follow:
+                self._claimed.add((uname, x.get('local_id')))
+        return follow
+
+    def _ref(self, uname, x):
+        """引用消息引用的那张图片/那个文件（GetRecentItems 的格式），没有返回 None。结果记在项里。"""
+        if x.get('kind') != 'quote' or self.quoted is None:
+            return None
+        if '_ref' not in x:
+            try:
+                x['_ref'] = self.quoted(uname, x)
+            except Exception as e:
+                log.debug('找引用的原消息失败：%s', e)
+                x['_ref'] = None
+        return x['_ref']
 
     def _media_path(self, uname, group, x, save_dir, clicks):
         """取这条图片/文件的本地文件，放进 save_dir。图片本机只有缩略图、还有名额（clicks[0]）时点开原图。"""
@@ -249,33 +298,70 @@ class GroupAtDesk:
             return p
         return None
 
-    def context(self, uname, group, it):
-        """群里最近的聊天（文字 + 图片/文件存成文件）→ (给专家的说明, [文件路径])。"""
+    def context(self, uname, group, it, follow=()):
+        """群里最近的聊天（文字 + 图片/文件存成文件）→ (给专家的说明, [文件路径], {消息键: 路径})。
+
+        文字只给最近 GROUP_AT_CONTEXT_MINUTES 分钟（不够 GROUP_AT_MIN_LINES 条就往前补）；
+        图片/文件往前看 GROUP_AT_MEDIA_HOURS 小时，最多 GROUP_AT_MAX_MEDIA 个——「上面两张」常常是一个
+        多小时前发的（2026-12-04 实测）。他引用的那几张最先取。"""
+        now = self.clock()
         minutes = max(1.0, settings.get_float('GROUP_AT_CONTEXT_MINUTES'))
+        hours = max(minutes / 60.0, settings.get_float('GROUP_AT_MEDIA_HOURS'))
         try:
-            items = self.recent(uname, int(self.clock() - minutes * 60), 200) or []
+            items = self.recent(uname, int(now - hours * 3600), 300) or []
         except Exception as e:
             log.warning('[助理] 读群「%s」最近的聊天失败：%s', group, e)
             items = []
-        items = [x for x in items if x.get('local_id') != it.get('local_id')][-80:]
-        if not items:
-            return _ARCHIVE_NOTE, []
+        skip = {_key(it)} | {_key(x) for x in follow}
+        items = [x for x in items if _key(x) not in skip]
+        min_lines = max(0, int(settings.get_float('GROUP_AT_MIN_LINES')))
+        talk = [x for x in items if (x.get('time') or 0) >= now - minutes * 60]
+        if len(talk) < min_lines:
+            talk = items[-min_lines:] if min_lines else talk
+        talk = talk[-80:]
         cap = max(0, int(settings.get_float('GROUP_AT_MAX_MEDIA')))
-        media = [x for x in items if x.get('kind') in _MEDIA_KINDS][-cap:] if cap else []
-        stamp = dt.datetime.fromtimestamp(self.clock()).strftime('%m%d_%H%M%S')
+        # 要取的图片/文件：他引用的最先，然后是最近的
+        wanted, seen = [], set()
+        for x in [it] + list(follow) + talk[::-1]:
+            r = self._ref(uname, x)
+            if r and _key(r) not in seen:
+                seen.add(_key(r))
+                wanted.append(r)
+        for x in reversed(items):
+            if x.get('kind') in _MEDIA_KINDS and _key(x) not in seen:
+                seen.add(_key(x))
+                wanted.append(x)
+        wanted = wanted[:cap]
         root = self.colleagues.work_dir(SHARED)
-        save_dir = os.path.join(root, '群资料', _safe(group)[:30] + '_' + stamp)
-        clicks = [max(0, int(settings.get_float('GROUP_AT_ORIGINAL_MAX')))]
         saved = {}
-        for x in reversed(media):                 # 最新的先取（点原图的名额先给最新的）
-            p = self._media_path(uname, group, x, save_dir, clicks)
-            if p:
-                saved[id(x)] = p
-        lines = [_line(x, saved.get(id(x)), root) for x in items]
-        head = (f'下面是群「{group}」最近 {int(minutes)} 分钟的聊天，供参考。'
-                '他说的「这份」「这张」「上面的」「刚才那个」多半指这里面的图片或文件，'
-                '需要的话打开对应的文件看；用不上的不用管。')
-        return head + '\n' + '\n'.join(lines) + '\n\n' + _ARCHIVE_NOTE, list(saved.values())
+        if wanted:
+            stamp = dt.datetime.fromtimestamp(now).strftime('%m%d_%H%M%S')
+            save_dir = os.path.join(root, '群资料', _safe(group)[:30] + '_' + stamp)
+            clicks = [max(0, int(settings.get_float('GROUP_AT_ORIGINAL_MAX')))]
+            for x in wanted:                      # 引用的、最新的先取（点原图的名额先给它们）
+                p = self._media_path(uname, group, x, save_dir, clicks)
+                if p:
+                    saved[_key(x)] = p
+        if not talk and not saved:
+            return _ARCHIVE_NOTE, [], saved
+        parts = []
+        if talk:
+            today = dt.datetime.fromtimestamp(now).date()
+            lines = [_line(x, saved.get(_key(x)), root, saved,
+                           day=dt.datetime.fromtimestamp(x.get('time') or 0).date() != today) for x in talk]
+            parts.append(f'下面是群「{group}」最近的聊天，供参考。'
+                         '他说的「这份」「这张」「上面的」「刚才那个」多半指这里面的图片或文件'
+                         '（「[引用…]」是他引用的那条），需要的话打开对应的文件看；用不上的不用管。\n'
+                         + '\n'.join(lines))
+        shown = {_key(x) for x in talk}
+        shown |={_key(x['_ref']) for x in talk + [it] + list(follow) if x.get('_ref')}
+        older = [x for x in wanted if _key(x) not in shown and _key(x) in saved]
+        if older:
+            older.sort(key=lambda x: x.get('time') or 0)
+            parts.append(f'更早一些（{int(hours)} 小时内）群里的图片/文件：\n'
+                         + '\n'.join(_line(x, saved.get(_key(x)), root, saved, day=True) for x in older))
+        files = [saved[_key(x)] for x in wanted if _key(x) in saved]
+        return '\n\n'.join(parts + [_ARCHIVE_NOTE]), files, saved
 
     # ------------------------------------------------------------ 员工群：存档 + 攒一批交给专家
     def _archive_dir(self, group):
@@ -289,8 +375,15 @@ class GroupAtDesk:
             p = None
             if it.get('kind') in _MEDIA_KINDS:
                 try:
-                    os.makedirs(os.path.join(d, '附件'), exist_ok=True)
-                    p = self.download(uname, it, os.path.join(d, '附件'))
+                    att = os.path.join(d, '附件')
+                    os.makedirs(att, exist_ok=True)
+                    p = self.download(uname, it, att)
+                    # 取到的文件常在微信自己的缓存目录里（不认 save_dir）：复制进「附件」，专家才打得开
+                    if p and os.path.exists(p) and \
+                            os.path.dirname(os.path.abspath(p)) != os.path.abspath(att):
+                        dst = os.path.join(att, os.path.basename(p))
+                        shutil.copyfile(p, dst)
+                        p = dst
                 except Exception as e:
                     log.debug('存员工群附件失败：%s', e)
                     p = None
@@ -327,22 +420,30 @@ class GroupAtDesk:
             self.spawn(lambda g=g, b=b: self._handle_batch(b['uname'], g, b['items']))
 
     def _handle_batch(self, uname, group, items):
+        with self._lock:
+            items = [x for x in items if (uname, x.get('local_id')) not in self._claimed]
         if not is_employee_group(group) or not items:
             return
         root = self.colleagues.work_dir(SHARED)
         save_dir = os.path.join(self._archive_dir(group), '附件')
         clicks = [max(0, int(settings.get_float('GROUP_AT_ORIGINAL_MAX')))]
-        files = []
-        for x in reversed(items):
-            if x.get('kind') not in _MEDIA_KINDS:
-                continue
+        files, saved = [], {}
+        media = [x for x in reversed(items) if x.get('kind') in _MEDIA_KINDS]
+        for x in reversed(items):                 # 引用的图片/文件（「这张」）也要给专家
+            r = self._ref(uname, x)
+            if r is not None and _key(r) not in {_key(y) for y in media}:
+                media.insert(0, r)
+        for x in media:
             p = x.get('_archived')
             if x.get('kind') == 'image' and (not p or '_thumb' in os.path.basename(p)):
                 p = self._media_path(uname, group, x, save_dir, clicks) or p   # 要给专家看了：缩略图就点开原图
+            elif not p:
+                p = self._media_path(uname, group, x, save_dir, [0])
             if p:
                 x['_archived'] = p
+                saved[_key(x)] = p
                 files.append(p)
-        lines = [_line(x, x.get('_archived'), root) for x in items]
+        lines = [_line(x, saved.get(_key(x)), root, saved) for x in items]
         text = f'员工群「{group}」里的新消息：\n' + '\n'.join(lines)
         log.info('[助理] 员工群「%s」攒了 %d 条新消息，交给专家看要不要回', group, len(items))
         try:
@@ -360,12 +461,26 @@ def _safe(name):
     return re.sub(r'[\\/:*?"<>|\s]+', '_', name or '').strip('._') or 'group'
 
 
-def _line(x, path, root):
-    """一条消息写成「[HH:MM] 名字：内容」；图片/文件写存好的文件位置。"""
-    t = dt.datetime.fromtimestamp(x.get('time') or 0).strftime('%H:%M')
+def _key(x):
+    """一条消息的唯一键：local_id 在不同分片里会重号，带上分片。"""
+    row = getattr(x.get('_msg'), '_row', None)
+    shard = row.get('shard') if isinstance(row, dict) else None
+    return (x.get('local_id'), shard)
+
+
+def _line(x, path, root, saved=None, day=False):
+    """一条消息写成「[HH:MM] 名字：内容」；图片/文件写存好的文件位置；引用写出引用的是哪张图/哪个文件。"""
+    t = dt.datetime.fromtimestamp(x.get('time') or 0).strftime('%m-%d %H:%M' if day else '%H:%M')
     who = '我' if x.get('self') else (x.get('sender') or '?')
     kind = x.get('kind') or 'text'
     body = (x.get('text') or '').strip()
+    ref = x.get('_ref')
+    if kind == 'quote' and ref:
+        said = re.sub(r'^\[引用消息\]\s*', '', body)
+        r = _line(ref, (saved or {}).get(_key(ref)), root, day=True)
+        r = r.split('：', 1)[-1]
+        rt = dt.datetime.fromtimestamp(ref.get('time') or 0).strftime('%m-%d %H:%M')
+        return f'[{t}] {who}：{said}  [引用 {ref.get("sender") or "?"} {rt} 发的 {r.strip("[]")}]'
     if kind in _MEDIA_KINDS or kind in _KIND_CN:
         cn = _KIND_CN.get(kind, kind)
         name = x.get('file_name') or ''

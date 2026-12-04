@@ -883,9 +883,13 @@ class WxMessage:
                     and getattr(self._chat, "_wxid", None)
                     and self.local_id is not None
                 ):
-                    full = (
-                        self._db.get_message_row(self._chat._wxid, self.local_id) or {}
-                    )
+                    # local_id 在不同分片里会重号：知道分片就带上，否则可能读到别的分片的同号行
+                    shard = (self._row or {}).get("shard") if isinstance(self._row, dict) else None
+                    if shard:
+                        full = self._db.get_message_row(
+                            self._chat._wxid, self.local_id, shard=shard) or {}
+                    else:
+                        full = self._db.get_message_row(self._chat._wxid, self.local_id) or {}
                     # 原始列可能是 zstd 帧，不解的话判据永远拿到空串
                     self._cached_full = {
                         k: _decode_cell(v) for k, v in full.items()
@@ -1630,23 +1634,91 @@ class WeChat(_BaseWeChat):
             except Exception as e:
                 log.debug("解析消息失败: %s", e)
                 continue
-            text = (m.content or "").strip()
-            if m.type == "voice":
-                text = m.voice_text()     # 微信自动转的文字，没有就是空串
-            items.append({
-                "time": _as_int(m.create_time),
-                "self": m.attr == "self",
-                "kind": m.type,
-                "text": text,
-                "url": m.get_url() or "",
-                "file_name": m.file_name() if m.type == "file" else "",
-                "local_id": m.local_id,
-                # 群聊里是谁说的（备注优先）；私聊里就是对方的名字
-                "sender": m.sender if is_group else "",
-                "sender_wxid": m.sender_wxid if is_group else "",
-                "_msg": m,
-            })
+            items.append(self._item_of(m, is_group))
         return items
+
+    @staticmethod
+    def _item_of(m, is_group):
+        text = (m.content or "").strip()
+        if m.type == "voice":
+            text = m.voice_text()     # 微信自动转的文字，没有就是空串
+        return {
+            "time": _as_int(m.create_time),
+            "self": m.attr == "self",
+            "kind": m.type,
+            "text": text,
+            "url": m.get_url() or "",
+            "file_name": m.file_name() if m.type == "file" else "",
+            "local_id": m.local_id,
+            # 群聊里是谁说的（备注优先）；私聊里就是对方的名字
+            "sender": m.sender if is_group else "",
+            "sender_wxid": m.sender_wxid if is_group else "",
+            "_msg": m,
+        }
+
+    def GetQuotedItem(self, who, item, scan=1500):
+        """「引用」消息引用的那条图片/文件/视频，按 GetRecentItems 的格式返回；不是引用、引用的是文字、
+        或在最近 ``scan`` 条里找不到时返回 None。按引用里记的 svrid 对消息的 server_id（纯读库）。"""
+        m = item.get("_msg")
+        if item.get("kind") != "quote" or m is None:
+            return None
+        blob = _to_text((m._full_row() or {}).get("content"))
+        ref = re.search(r"<refermsg>(.*?)</refermsg>", blob or "", re.S)
+        if not ref:
+            return None
+        svrid = _as_int(_tag_val(ref.group(1), "svrid"))
+        rtype = _as_int(_tag_val(ref.group(1), "type"))
+        if not svrid or rtype not in (3, 43, 49):        # 3 图片 / 43 视频 / 49 文件等
+            return None
+        uname = self._as_session_username(who)
+        if not uname:
+            return None
+        want = None                                      # (local_id, shard)
+        try:
+            if rtype == 3:
+                for r in self._db.get_image_rows(uname, limit=scan) or []:
+                    if _as_int(r.get("server_id")) == svrid:
+                        want = (r.get("local_id"), r.get("shard"))
+                        break
+        except Exception as e:
+            log.debug("按 svrid 找图片失败: %s", e)
+        try:
+            rows = self._db.get_messages(uname, limit=scan) or []
+        except Exception as e:
+            wxlog.warning("读取聊天记录失败 (%s): %s" % (who, e))
+            return None
+        hit = None
+        if want:
+            hit = next((r for r in rows if (r.get("local_id"), r.get("shard")) == want), None)
+        else:
+            kinds = ("视频",) if rtype == 43 else ("文件/链接/卡片",)
+            for r in rows:
+                if r.get("type") not in kinds:
+                    continue
+                try:
+                    full = self._db.get_message_row(uname, r.get("local_id"), shard=r.get("shard")) or {}
+                except Exception:
+                    continue
+                if _as_int(full.get("server_id")) == svrid:
+                    hit = r
+                    break
+        if hit is None:
+            return None
+        is_group = uname.endswith("@chatroom")
+        self_ids = (resolve_self_ids(self._db, uname, rows) if is_group
+                    else private_self_ids(self._db, uname, rows))
+        self_wxid = ""
+        try:
+            self_wxid = self._db.get_self_info()["username"]
+        except Exception:
+            pass
+        import types as _types
+        chat = _types.SimpleNamespace(_wxid=uname, who=who)
+        try:
+            return self._item_of(WxMessage(hit, chat, self._db, self._media, self_wxid, self_ids), is_group)
+        except Exception as e:
+            log.debug("解析被引用的消息失败: %s", e)
+            return None
 
     def DownloadItemMedia(self, who, item, save_dir=None):
         """把 GetRecentItems 的一项（图片/视频/文件/表情）取到本地，返回文件路径；取不到返回 None。"""

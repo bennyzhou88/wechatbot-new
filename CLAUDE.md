@@ -175,6 +175,11 @@
 - `ColleagueDesk` passive：不认口令、不回「稍等」、出错不说，提示词加 `colleague._PASSIVE`，专家答「不回复」（`is_silent`）就不发；专家结果里 `群资料`/`员工群资料` 下的文件（`_is_material`）不当成品发出去。
 - 点原图：`wxbot.WeChat.FetchImageOriginal`（先 `download_image(tier='full', shard=)`，没有才在 `ui_operation` 里 `download_image_original(chat_name=群名, shard=)`），`integration._fetch_original` 外面再套发送锁。`GroupAtDesk._media_path` 只在要交给专家（@ 的上下文、员工群一批）且拿到的是 `_thumb` 时点，每次最多 `GROUP_AT_ORIGINAL_MAX`（5）张，最新的优先。⏳ 点原图、员工群旁听都没实机测。
 
+## 群里 @ 后专家「看不到图」（2026-12-04 实机，v2026.12.4.5）
+- 实机：14:18 @「上面两张同行报价分析一下」，图是 13:17 发的；@ 完 20 秒才引用「这张」「还有这张」。三个原因：① 只带 30 分钟内的聊天；② @ 后只等 8 秒，引用的两句没算进任务；③ `DownloadItemMedia` 不认 save_dir，员工群存档写的是微信缓存的相对路径（`..\..\..`），专家打不开（14:20 他重发图片，专家仍看不到）。
+- 修：`_followups` 等他停下 `GROUP_AT_QUIET_SECONDS`（25）秒、从 @ 算最多 `GROUP_AT_FOLLOW_MAX_SECONDS`（90）秒，接着说的拼进任务，记进 `_claimed`，员工群旁听不再交；`GROUP_AT_WAIT_SECONDS` 不用了（旧值已写进各人 config.py，所以换新键）。`context()` 文字 30 分钟（不够 `GROUP_AT_MIN_LINES` 20 条往前补，跨天写日期），图片/文件看 `GROUP_AT_MEDIA_HOURS`（24）小时，引用的最先。`wxbot.WeChat.GetQuotedItem`：引用 XML `<refermsg>` 的 `svrid`/`type` 对 `get_image_rows` 的 `server_id`（文件/视频逐行 `get_message_row`），开发机真实数据验证 18→7、19→8。`_line` 把引用写成「这张 [引用 X 12-04 13:17 发的 图片，已存成文件 …]」。`_archive` 复制进「附件」。`WxMessage._full_row` 现在带 shard 读。
+- 开发机实测 CodeBuddy 默认模型能用 Read 看懂 jpg（16 秒，价格读对）。专家换成不支持图片的模型就看不到图。
+
 ## 性能（2026-12-04 用户要求，v2026.12.4.1）
 - 实测 CodeBuddy 只回一个字也要 7～8 秒（偶尔 29 秒），是它自己的启动+模型，代码改不了。同事消息默认合并等 20 秒（配置页每人可改）。
 - `check_inactive_users` 以前在任何消息发送中（`is_sending_message`）都不分派；现在 `integration.takes_batch(who)` 为真（助理处理的角色）就不等，助理本来就在后台线程里处理，发送仍排队。
