@@ -22,6 +22,7 @@
 from flask import Flask, render_template, request, redirect, url_for, jsonify, session, Response, send_file
 import re
 import ast
+import hmac
 import os
 import subprocess
 import psutil
@@ -254,13 +255,19 @@ def login():
         return redirect(url_for('index'))
 
     if request.method == 'POST':
+        ip = request.remote_addr or ''
+        wait = _login_locked(ip)
+        if wait:
+            return render_template('login.html', error=f"密码错得太多，请 {wait} 分钟后再试")
         password = request.form.get('password', '')
-        stored_pwd = config.get('LOGIN_PASSWORD', '')
-        
-        if password == stored_pwd:
+        stored_pwd = str(config.get('LOGIN_PASSWORD', '') or '')
+
+        if stored_pwd and hmac.compare_digest(password.encode('utf-8'), stored_pwd.encode('utf-8')):
+            _LOGIN_FAILS.pop(ip, None)
             session['logged_in'] = True
             return redirect(url_for('index'))
         else:
+            _login_failed(ip)
             return render_template('login.html', error="密码错误")
 
     return render_template('login.html')
@@ -269,6 +276,93 @@ def login():
 def logout():
     session.pop('logged_in', None)
     return redirect(url_for('login'))
+
+# ---------------------------------------------------------------- 别的电脑访问（v2026.12.4.8 用户要求）
+# 只有开了登录密码、而且不是默认/太简单的密码时，配置页才对局域网开放（绑定 0.0.0.0）；
+# 别的电脑来的请求，除了登录页，一律要先登录；密码改掉/关掉后，别的电脑立即打不开。
+WEAK_PASSWORDS = {'', '123456', '1234567', '12345678', '123456789', '000000', '111111', '888888',
+                  '666666', 'password', 'admin', 'admin123', 'qwerty', 'abc123'}
+LAN_PASSWORD_MIN = 8
+_LOGIN_FAILS = {}            # ip -> [失败时间…]
+_LOGIN_MAX_FAILS = 5
+_LOGIN_LOCK_SECONDS = 600
+
+
+def lan_password_problem(config):
+    """不能对局域网开放的原因；可以开放返回 ''。"""
+    if not config.get('ENABLE_LOGIN_PASSWORD', False):
+        return '没开「启用密码登录」'
+    pwd = str(config.get('LOGIN_PASSWORD', '') or '')
+    if pwd.lower() in WEAK_PASSWORDS:
+        return '登录密码还是默认的或太简单'
+    if len(pwd) < LAN_PASSWORD_MIN:
+        return f'登录密码不到 {LAN_PASSWORD_MIN} 位'
+    return ''
+
+
+def _is_local(addr):
+    addr = str(addr or '')
+    return addr in ('::1', 'localhost') or addr.startswith('127.') or addr.startswith('::ffff:127.')
+
+
+def _login_locked(ip):
+    """这个地址密码错太多次，还要等几分钟；没锁返回 0。"""
+    now = time.time()
+    fails = [t for t in _LOGIN_FAILS.get(ip, []) if now - t < _LOGIN_LOCK_SECONDS]
+    _LOGIN_FAILS[ip] = fails
+    if len(fails) >= _LOGIN_MAX_FAILS:
+        return max(1, int((_LOGIN_LOCK_SECONDS - (now - fails[0])) // 60) + 1)
+    return 0
+
+
+def _login_failed(ip):
+    _LOGIN_FAILS.setdefault(ip, []).append(time.time())
+
+
+def lan_addresses():
+    """这台电脑在局域网里的 IP（给别的电脑访问用）。"""
+    import socket
+    ips = []
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            ip = info[4][0]
+            if not ip.startswith('127.') and not ip.startswith('169.254.') and ip not in ips:
+                ips.append(ip)
+    except Exception:
+        pass
+    try:      # 默认出口那块网卡（不真的发包）
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(('10.255.255.255', 1))
+        ip = s.getsockname()[0]
+        s.close()
+        if ip and not ip.startswith('127.') and ip in ips:
+            ips.remove(ip)
+            ips.insert(0, ip)
+        elif ip and not ip.startswith('127.'):
+            ips.insert(0, ip)
+    except Exception:
+        pass
+    return ips
+
+
+@app.before_request
+def _guard_remote_access():
+    """别的电脑来的请求：密码不合格就拒绝；合格的话除了登录页都要先登录（本机照旧）。"""
+    if _is_local(request.remote_addr):
+        return None
+    try:
+        config = parse_config()
+    except Exception:
+        return '配置读取失败', 503
+    problem = lan_password_problem(config)
+    if problem:
+        return (f'这个配置页现在只能在机器人那台电脑上打开（{problem}）。', 403)
+    if request.endpoint in ('login', 'static') or session.get('logged_in'):
+        return None
+    if request.method == 'GET' and request.accept_mimetypes.accept_html:
+        return redirect(url_for('login'))
+    return jsonify({'error': '请先登录'}), 401
+
 
 def login_required(f):
     @wraps(f)
@@ -4597,10 +4691,20 @@ if __name__ == '__main__':
     print("")
     print(f"\033[36m📡 访问地址: http://localhost:{config.get('PORT', '5000')}/\033[0m")
     print("\033[90m   → 浏览器将自动打开，如未打开请手动访问上述地址\033[0m")
+    lan_problem = lan_password_problem(config)
+    if not lan_problem:
+        ips = lan_addresses()
+        print("")
+        print("\033[36m🌐 同一网络里的其它电脑可以打开（要输登录密码）：\033[0m")
+        for ip in ips or ['（没读到本机 IP，可在命令行输入 ipconfig 查看）']:
+            print(f"\033[36m   http://{ip}:{PORT}/\033[0m" if ips else f"\033[90m   {ip}\033[0m")
+        print("\033[90m   → 第一次如果弹出 Windows 防火墙提示，请点「允许访问」\033[0m")
+    else:
+        print(f"\033[90m🌐 其它电脑打不开这个配置页（{lan_problem}）。要开放：配置页里打开「启用密码登录」，"
+              f"设一个至少 {LAN_PASSWORD_MIN} 位、不是 123456 的密码，保存后重启。\033[0m")
     if config.get('ENABLE_LOGIN_PASSWORD', False):
         print("")
-        print(f"\033[33m🔐 登录密码: {config.get('LOGIN_PASSWORD', '未设置')}\033[0m")
-        print("\033[90m   → 请妥善保管，勿泄露给他人\033[0m")
+        print("\033[33m🔐 已开启登录密码（密码在配置页「系统」里看，这里不显示）\033[0m")
     print("")
     print("\033[33m💡 常见问题：\033[0m")
     print("\033[90m   问题1: 点击Start Bot没反应，提示微信窗口找不到\033[0m")
@@ -4618,8 +4722,9 @@ if __name__ == '__main__':
     Timer(1, open_browser).start()  # 延迟1秒确保服务器已启动
 
     # 根据配置决定绑定地址
-    #host = "0.0.0.0" if config.get('ENABLE_LOGIN_PASSWORD', False) else "127.0.0.1"
-    app.run(host= "127.0.0.1", debug=False, port=PORT)
+    # 开了合格的登录密码才对局域网开放；别的电脑的请求另有 _guard_remote_access 把关
+    host = "0.0.0.0" if not lan_problem else "127.0.0.1"
+    app.run(host=host, debug=False, port=PORT)
     
 
     print(f"[VL] 记忆路由注册失败（不影响主功能）: {_vl_err}")

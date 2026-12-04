@@ -6198,7 +6198,7 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
                     <h2>网页编辑器配置 (修改后下次启动生效)</h2>
                      <div class="form-group">
                         <div class="switch-item">
-                            <label>启用密码登录 (若您希望开放端口远程访问后台则必须启用密码)</label>
+                            <label>启用密码登录（打开、并设一个至少 8 位、不是 123456 的密码，重启后同一网络里的其它电脑就能用「http://这台电脑的IP:端口」打开配置页；不开就只能在本机打开）</label>
                             <div class="switch"><label class="switch-label"><input type="checkbox" name="ENABLE_LOGIN_PASSWORD" {% if config.ENABLE_LOGIN_PASSWORD %}checked{% endif %}><span class="slider round"></span></label></div>
                         </div>
                     </div>

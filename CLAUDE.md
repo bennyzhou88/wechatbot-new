@@ -186,6 +186,11 @@
 - `model_providers.py`：库存在 config.py `MODEL_PROVIDERS`（[{id,name,base_url,api_key,models:[{id,vision}],source}]，DEFAULTS 里有，配置页会补键）。`read_cherry()` 复制 `%APPDATA%\CherryStudio\Data\cherrystudio.sqlite`(+wal/shm) 再读 `user_provider`（`api_keys` 是明文 JSON [{key,isEnabled}]，`endpoint_configs` 自定义地址）和 `user_model`（capabilities/input_modalities 判能否看图）；内置服务商按 `PRESET_URLS` 补地址（取自 Cherry Studio 2.2.6 安装包：CherryIN `open.cherryin.net/v1`、豆包 `ark.cn-beijing.volces.com/api/v3`、魔搭 `api-inference.modelscope.cn/v1`、Google `generativelanguage.googleapis.com/v1beta/openai`）。开发机实测 6 家导入、`/models` 全部能抓（Google 67、CherryIN 178、硅基 92、智谱 13、豆包 50、魔搭 40）。
 - 配置页「模型服务商」（`/model_providers` GET/POST action=import_cherry/add/delete/set_key/refresh/use）：「用在哪里」把服务商+模型写进原来的键（`SLOTS`：chat→DEEPSEEK_BASE_URL/DEEPSEEK_API_KEY/MODEL，vision→MOONSHOT_*，assistant→ASSISTANT_*，online→ONLINE_*），bot.py 不用改、重启生效；保存后页面自动刷新（否则其它页表单是旧值，「启动机器人」会存回去）。Key 在网页上打码；`/test_model` 支持 `provider` 参数用库里的真 Key。AMD Radeon（`developer.amd.com.cn/radeon/api/v1`）在手动添加的候选里，没测过。
 
+## 配置页给别的电脑访问（2026-12-04 用户要求，v2026.12.4.8）
+- 以前 `app.run(host="127.0.0.1")`，别的电脑打不开。现在 `lan_password_problem(config)` 为空（开了 ENABLE_LOGIN_PASSWORD、密码不在 `WEAK_PASSWORDS`、至少 8 位）才绑 0.0.0.0，启动窗口打印 `lan_addresses()`；启动窗口不再明文打印密码。
+- `@app.before_request _guard_remote_access`：非本机（127.*/::1）的请求，密码不合格 403；合格则除 login/static 外都要 `session['logged_in']`（不少旧路由没有 login_required，如 /api/log、/bot_heartbeat，所以要统一把关）。本机照旧。登录用 `hmac.compare_digest`，同一 IP 连错 5 次锁 10 分钟（`_LOGIN_FAILS`，内存里）。改密码/关密码要重启配置页才换绑定，但 before_request 每次读 config，关了密码别的电脑立即 403。
+- 测试 `tests/test_lan_access.py`（config_editor 要在 fixture 里才导入，收集阶段导入会弄坏 pytest 的输出捕获）。⏳ 没在两台电脑之间实测（防火墙弹窗要点允许）。
+
 ## 性能（2026-12-04 用户要求，v2026.12.4.1）
 - 实测 CodeBuddy 只回一个字也要 7～8 秒（偶尔 29 秒），是它自己的启动+模型，代码改不了。同事消息默认合并等 20 秒（配置页每人可改）。
 - `check_inactive_users` 以前在任何消息发送中（`is_sending_message`）都不分派；现在 `integration.takes_batch(who)` 为真（助理处理的角色）就不等，助理本来就在后台线程里处理，发送仍排队。
