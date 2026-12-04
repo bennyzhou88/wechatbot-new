@@ -210,6 +210,10 @@
 - 原因：交给专家的是缩略图（`m.download()` 当时只有 _thumb），原图后来才到 `wechatauto_media`。修：`DownloadItemMedia(prefer_full=True)`（`integration._download_full`，GroupAtDesk 的 download 用它）先 `download_image(tier='full', save_dir)` 直接存进专家的文件夹；`FetchImageOriginal` 点开原图没等到时再读一次本地（`_local_full_image`）。开发机真实数据：有大图的 7 张直接进目标目录，只有缩略图的照旧。
 - 没改：不加 `--add-dir`、不开跳过确认（用户没要求）。
 
+## 专家用 MCP 插件（2026-12-04 实机，v2026.12.4.14）
+- 实机：专家调 `mcp__google-drive__updateGoogleSheet` 报「DeferExecuteTool 权限被拒」。CodeBuddy 的 MCP 工具都经 `DeferExecuteTool` 调用。开发机用临时 demo MCP（`--mcp-config … --strict-mcp-config`，不改用户配置）实测：`--allowedTools` 里写 `DeferExecuteTool`、`mcp__demo`、`mcp__demo__工具` **都无效**；`--settings '{"permissions":{"allow":["DeferExecuteTool(mcp__demo__*)"]}}'` 有效，且只放行这个插件（`DeferExecuteTool(mcp__other__x)` 不放行 demo）。
+- `WORKBUDDY_MCP_ALLOW`（插件名列表，默认空）→ `workbuddy.mcp_allow_rules` → `build_args` 加 `--settings`（开了跳过确认时不加）。配置页 WorkBuddy 专家页「允许专家用的外部插件」（`/workbuddy_experts` 的 `mcp_allow`；`mcp_known` 读 `~/.workbuddy/mcp.json` 等的插件名，跳过 disabled，只读名字）；输入框可直接贴 `mcp__名字__工具`。用机器人自己的 `default_runner` 实测：放行 demo 返回 4711，只放行 other 时 demo 仍失败。
+
 ## 性能（2026-12-04 用户要求，v2026.12.4.1）
 - 实测 CodeBuddy 只回一个字也要 7～8 秒（偶尔 29 秒），是它自己的启动+模型，代码改不了。同事消息默认合并等 20 秒（配置页每人可改）。
 - `check_inactive_users` 以前在任何消息发送中（`is_sending_message`）都不分派；现在 `integration.takes_batch(who)` 为真（助理处理的角色）就不等，助理本来就在后台线程里处理，发送仍排队。

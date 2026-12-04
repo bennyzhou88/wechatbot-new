@@ -12,8 +12,10 @@
 需要先装好并登录：npm install -g @tencent-ai/codebuddy-code，然后运行一次 codebuddy 登录。
 """
 import datetime as dt
+import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -44,6 +46,21 @@ def find_exe():
     return None
 
 
+MCP_NAME = re.compile(r'[A-Za-z0-9_.\-]{1,60}')
+
+
+def mcp_allow_rules(names):
+    """['google-drive'] -> ['DeferExecuteTool(mcp__google-drive__*)']；名字不合规的丢掉。"""
+    out = []
+    for n in names or []:
+        n = str(n or '').strip()
+        if MCP_NAME.fullmatch(n):
+            r = 'DeferExecuteTool(mcp__%s__*)' % n
+            if r not in out:
+                out.append(r)
+    return out
+
+
 def build_args(exe, expert=None, session_id=None, resume=False):
     """expert：workbuddy_experts.list_experts() 里的一项，给了就让 WorkBuddy 的这个专家来做。
     session_id：接着同一段对话做（第一次 --session-id 新建，之后 --resume 续上；要在同一个目录里跑）。"""
@@ -59,6 +76,11 @@ def build_args(exe, expert=None, session_id=None, resume=False):
         args += ['--permission-mode', 'acceptEdits']
         if tools:
             args += ['--allowedTools', ','.join(tools)]
+        rules = mcp_allow_rules(settings.get_list('WORKBUDDY_MCP_ALLOW'))
+        if rules:
+            # MCP 工具都经 DeferExecuteTool 调用；--allowedTools 对它无效（实测），要写进 settings 的
+            # permissions.allow，按插件名限定，没列的插件仍然拒绝
+            args += ['--settings', json.dumps({'permissions': {'allow': rules}})]
     model, effort = model_effort(expert)
     if model:
         args += ['--model', model]

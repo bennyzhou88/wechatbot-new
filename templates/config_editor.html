@@ -2417,6 +2417,49 @@ a:hover { color: #06ad56 !important; }
                     save();
                 });
 
+                // 允许专家用的 MCP 插件
+                const mcpList = document.getElementById('wbMcpList');
+                const mcpInput = document.getElementById('wbMcpNew');
+                function renderMcp() {
+                    mcpList.innerHTML = '';
+                    const names = st.mcp_allow || [];
+                    const dl = document.getElementById('wbMcpSuggest');
+                    dl.innerHTML = '';
+                    (st.mcp_known || []).filter(n => !names.includes(n)).forEach(n => dl.appendChild(new Option('WorkBuddy 里的插件', n)));
+                    if (!names.length) {
+                        const d = document.createElement('div');
+                        d.className = 'group-chip-empty';
+                        d.textContent = '还没有允许任何插件（专家用插件会被拒绝）';
+                        mcpList.appendChild(d);
+                    }
+                    names.forEach(n => {
+                        const row = document.createElement('div');
+                        row.className = 'group-chip';
+                        const span = document.createElement('span');
+                        span.textContent = n;
+                        span.style.flex = '1';
+                        const del = document.createElement('button');
+                        del.type = 'button';
+                        del.className = 'duty-btn-secondary';
+                        del.textContent = '不再允许';
+                        del.addEventListener('click', () => { st.mcp_allow = names.filter(x => x !== n); save(); });
+                        row.append(span, del);
+                        mcpList.appendChild(row);
+                    });
+                }
+                document.getElementById('wbMcpAdd').addEventListener('click', () => {
+                    let n = mcpInput.value.trim();
+                    const m = n.match(/^mcp__(.+?)__/);      // 直接贴报错里的工具名也行
+                    if (m) n = m[1];
+                    if (!n) return;
+                    if (!/^[A-Za-z0-9_.\-]{1,60}$/.test(n)) { say('插件名只能是英文、数字、- _ .', true); return; }
+                    if (!loaded) { say('请先等专家列表读完', true); return; }
+                    st.mcp_allow = st.mcp_allow || [];
+                    if (!st.mcp_allow.includes(n)) st.mcp_allow.push(n);
+                    mcpInput.value = '';
+                    save();
+                });
+
                 const waitDefault = document.getElementById('wbWaitDefault');
                 waitDefault.addEventListener('change', () => {
                     if (!loaded) return;
@@ -2475,6 +2518,7 @@ a:hover { color: #06ad56 !important; }
                     exeBox.classList.toggle('error', !st.codebuddy);
                     renderColleagues();
                     renderEmp();
+                    renderMcp();
                     list.innerHTML = '';
                     if (!st.experts.length) {
                         const d = document.createElement('div');
@@ -2567,7 +2611,8 @@ a:hover { color: #06ad56 !important; }
                                                    model: st.model || '', effort: st.effort || '',
                                                    models: st.models || {}, efforts: st.efforts || {},
                                                    employee_groups: st.employee_groups || [],
-                                                   employee_wait: st.employee_wait || 60 })
+                                                   employee_wait: st.employee_wait || 60,
+                                                   mcp_allow: st.mcp_allow || [] })
                         });
                         const data = await res.json();
                         if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
@@ -5040,6 +5085,22 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
                             员工群里<b>每条消息、图片、文件都存进公司资料</b>（专家随时能查）。新消息攒一批交给专家（默认专家）旁听：
                             有人问问题、有事要做它就在群里回，闲聊、通知、发资料就不出声。群里<b>人人都算自己人</b>，@它会马上处理。<br>
                             不要把员工群同时加到「聊天用户」名单里，否则原来的陪聊也会回。每批都要调一次专家，会用掉 WorkBuddy 额度。
+                        </small>
+                    </div>
+
+                    <h3>允许专家用的外部插件（MCP）</h3>
+                    <div class="form-group">
+                        <div id="wbMcpList" class="group-chip-list"></div>
+                        <div class="duty-row">
+                            <input type="text" id="wbMcpNew" list="wbMcpSuggest" placeholder="插件名，如 google-drive" maxlength="60" autocomplete="off">
+                            <datalist id="wbMcpSuggest"></datalist>
+                            <button type="button" id="wbMcpAdd">允许这个插件</button>
+                        </div>
+                        <small>
+                            机器人在后台叫专家干活时没人点「允许」，所以专家用 WorkBuddy 里装的插件（Google Drive、公众号等）会被拒绝，报错里写着 <code>DeferExecuteTool</code>。
+                            在这里加上的插件，专家就能直接用它的<b>全部功能</b>（包括改文件、写表格），没加的仍然拒绝。改完立即生效。<br>
+                            插件名看报错：<code>mcp__<b>google-drive</b>__updateGoogleSheet</code> 中间那段就是。下拉里是这台电脑 WorkBuddy 里开着的插件。<br>
+                            ⚠️ 能给专家派任务的人（工作同事、员工群里的人）都能间接用到这些插件，只加你放心让他们用的。
                         </small>
                     </div>
 

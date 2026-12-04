@@ -674,6 +674,8 @@ def _workbuddy_state(cfg):
             'models': dict(per_models) if isinstance(per_models, dict) else {},
             'efforts': dict(per_efforts) if isinstance(per_efforts, dict) else {},
             'employee_groups': [g for g in (cfg.get('EMPLOYEE_GROUP_LIST') or []) if isinstance(g, str)],
+            'mcp_allow': [n for n in (cfg.get('WORKBUDDY_MCP_ALLOW') or []) if isinstance(n, str)],
+            'mcp_known': _workbuddy_mcp_names(home),
             'employee_wait': _emp_wait(cfg.get('EMPLOYEE_GROUP_WAIT_SECONDS')),
             'model_options': _codebuddy_models(exe),
             'effort_options': list(_WB_EFFORTS),
@@ -687,6 +689,27 @@ def _workbuddy_state(cfg):
 
 _WB_EFFORTS = ('minimal', 'low', 'medium', 'high', 'xhigh', 'max')
 
+
+def _workbuddy_mcp_names(home=None):
+    """这台电脑上 WorkBuddy / CodeBuddy 配置里的 MCP 插件名（给页面做提示；只读名字，不读命令和密钥）。"""
+    home = home or os.path.join(os.path.expanduser('~'), '.workbuddy')
+    names = []
+    for p in (os.path.join(home, 'mcp.json'), os.path.join(os.path.expanduser('~'), '.codebuddy.json'),
+              os.path.join(os.path.expanduser('~'), '.codebuddy', 'mcp.json')):
+        try:
+            with open(p, encoding='utf-8') as f:
+                data = json.load(f)
+        except Exception:
+            continue
+        servers = data.get('mcpServers', data) if isinstance(data, dict) else {}
+        if not isinstance(servers, dict):
+            continue
+        for n, v in servers.items():
+            if isinstance(v, dict) and v.get('disabled') is True:
+                continue
+            if isinstance(n, str) and n not in names:
+                names.append(n)
+    return names
 
 def _emp_wait(v):
     """员工群停下多少秒交给专家：10～600。"""
@@ -770,6 +793,10 @@ def workbuddy_experts():
             values['EMPLOYEE_GROUP_LIST'] = _clean_duty_options(data.get('employee_groups', []))
         if 'employee_wait' in data:
             values['EMPLOYEE_GROUP_WAIT_SECONDS'] = _emp_wait(data.get('employee_wait'))
+        if 'mcp_allow' in data:
+            from assistant.workbuddy import MCP_NAME
+            values['WORKBUDDY_MCP_ALLOW'] = [n for n in _clean_duty_options(data.get('mcp_allow', []))
+                                             if MCP_NAME.fullmatch(n)]
         # 模型 / 思考深度：通用一组 + 每个专家单独一组（空 = 跟通用）
         model_ok = lambda v: bool(re.fullmatch(r'[\w.\-:/]{1,80}', v))  # noqa: E731
         if 'model' in data:

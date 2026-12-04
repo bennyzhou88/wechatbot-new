@@ -1531,3 +1531,19 @@ def test_private_self_ids_no_fallback_to_2(monkeypatch):
     # 读不到 status 时保持原来的判定
     monkeypatch.setattr(wxbot, 'status_votes', lambda db, u, **kw: {})
     assert wxbot.private_self_ids(object(), 'wxid_c', rows) == {'2'}
+
+
+def test_workbuddy_mcp_allow_rules():
+    import json
+    from assistant import workbuddy as wb
+    assert wb.mcp_allow_rules(['google-drive', 'bad name', 'google-drive', 'x;rm']) == \
+        ['DeferExecuteTool(mcp__google-drive__*)']
+    settings.configure(overrides={'WORKBUDDY_MCP_ALLOW': []})
+    assert '--settings' not in wb.build_args('cb')
+    settings.configure(overrides={'WORKBUDDY_MCP_ALLOW': ['google-drive']})
+    args = wb.build_args('cb')
+    allow = json.loads(args[args.index('--settings') + 1])['permissions']['allow']
+    assert allow == ['DeferExecuteTool(mcp__google-drive__*)']
+    settings.configure(overrides={'WORKBUDDY_MCP_ALLOW': ['google-drive'], 'WORKBUDDY_SKIP_PERMISSIONS': True})
+    assert '--settings' not in wb.build_args('cb')
+    settings.configure()

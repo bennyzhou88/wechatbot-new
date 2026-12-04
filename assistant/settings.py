@@ -176,6 +176,9 @@ DEFAULTS = {
     # True = 跳过所有确认（--dangerously-skip-permissions），它能随意读写文件、执行命令、上网。
     # 只在你清楚风险、且任务内容可信时打开
     'WORKBUDDY_SKIP_PERMISSIONS': False,
+    # 允许专家在后台调用的 MCP 插件（名字 = 报错里 mcp__名字__工具 中间那段，如 google-drive）。
+    # 只放行这些插件的工具（DeferExecuteTool(mcp__名字__*)），其它插件仍然拒绝；空 = 都不放行
+    'WORKBUDDY_MCP_ALLOW': [],
     # WorkBuddy 里召唤过的专家：配置页「WorkBuddy 专家」勾选（存英文名，比如 order-clerk = 跟单文员）
     'WORKBUDDY_EXPERTS': [],
     # 默认专家（英文名），留空 = 普通 WorkBuddy
