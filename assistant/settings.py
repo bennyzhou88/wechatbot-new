@@ -88,6 +88,13 @@ DEFAULTS = {
     'GROUP_REPLY_WAIT_SECONDS': 30,
     # 员工在群里聊过之后多少分钟内，机器人不插嘴（说明有人在跟）
     'GROUP_STAFF_ACTIVE_MINUTES': 10,
+    # 任何群里自己人（工作同事、领导、值班同事、群员工名单）@机器人：交给专家或设提醒（v2026.12.4.3）
+    'GROUP_AT_ENABLE': True,
+    # @之后等几秒再处理（他可能接着补发图片或话），以及带给专家的群聊天往前看多少分钟
+    'GROUP_AT_WAIT_SECONDS': 8,
+    'GROUP_AT_CONTEXT_MINUTES': 30,
+    # 带给专家的图片/文件最多几个（最新的优先）
+    'GROUP_AT_MAX_MEDIA': 9,
 
     # ---- 这套程序管哪个微信号（电脑上开多个个人微信时必填）----
     # 填微信昵称、wxid 或账号目录名都行；只开一个微信时可以留空。配置页「微信账号」里可以直接选

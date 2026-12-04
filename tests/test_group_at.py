@@ -1,0 +1,181 @@
+# -*- coding: utf-8 -*-
+"""任何群里自己人 @机器人：发现、过滤、交给专家（带最近聊天和图片）、群里设提醒。用假微信。"""
+import datetime as dt
+import os
+import sys
+import types
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from assistant import settings  # noqa: E402
+from assistant.group_at import GroupAtDesk, SHARED, at_wxids, strip_mention  # noqa: E402
+from assistant.schedule import ScheduleDesk  # noqa: E402
+
+ME = 'wxid_bot'
+G = '123@chatroom'
+GN = '喵喵整理订单群'
+
+
+@pytest.fixture(autouse=True)
+def _cfg(tmp_path, monkeypatch):
+    monkeypatch.setitem(sys.modules, 'config', types.ModuleType('config'))
+    settings.configure(overrides={
+        'ASSISTANT_ENABLE': True, 'GROUP_AT_ENABLE': True, 'GROUP_AT_WAIT_SECONDS': 0,
+        'WORK_COLLEAGUE_LIST': ['benny'], 'GROUP_STAFF_LIST': ['美杜莎Heidi'],
+        'LEADER_LIST': [], 'DUTY_COLLEAGUE_OPTIONS': [], 'CUSTOMER_FORWARD_TARGET': '',
+        'ASSISTANT_WORK_DIR': str(tmp_path / 'ws')})
+    yield
+    settings.configure()
+
+
+class Msg:
+    def __init__(self, ats=()):
+        self._src = ('<msgsource><atuserlist><![CDATA[%s]]></atuserlist></msgsource>' % ','.join(ats)) if ats else ''
+
+    def _full_row(self):
+        return {'source': self._src}
+
+
+def item(lid, sender, text, ats=(), kind='text', t=1000, me=False):
+    return {'local_id': lid, 'sender': sender, 'sender_wxid': 'wxid_' + sender, 'text': text,
+            'kind': kind, 'time': t, 'self': me, 'file_name': '', '_msg': Msg(ats)}
+
+
+class Msgr:
+    def __init__(self):
+        self.sent = []
+
+    def send_text(self, who, text, at=None):
+        self.sent.append((who, text, at))
+        return True
+
+    def send_file(self, who, path):
+        self.sent.append((who, 'FILE:' + os.path.basename(path), None))
+        return True
+
+
+class FakeColleagues:
+    def __init__(self, root):
+        self.root = root
+        self.calls = []
+
+    def names_expert(self, msgs):
+        return any(m.startswith('找') for m in msgs)
+
+    def work_dir(self, who):
+        return os.path.join(self.root, who)
+
+    def handle(self, who, messages, reply=None, speaker=None, context='', files=()):
+        self.calls.append((who, messages, speaker, context, list(files)))
+        reply.text('好的，学会了')
+        reply.text('第二句')
+
+
+def _desk(tmp_path, items, clock=1000.0):
+    m = Msgr()
+    col = FakeColleagues(str(tmp_path / 'col'))
+    sched = ScheduleDesk(m, parse=lambda text, owner, now: {
+        'is_schedule': True, 'target_type': 'self', 'target': '', 'text': '交报表', 'repeat': 'none',
+        'weekdays': [], 'monthday': 0, 'time': '09:00', 'date': '2026-12-05', 'missing': ''},
+        path=str(tmp_path / 's.json'), now=lambda: dt.datetime(2026, 12, 4, 14, 0))
+    store = {'items': items}
+
+    def recent(u, since, limit):
+        return [x for x in store['items'] if x['time'] > since]
+
+    def download(u, x, d):
+        p = os.path.join(d, f"{x['local_id']}.jpg")
+        open(p, 'wb').write(b'img')
+        return p
+    desk = GroupAtDesk(m, col, sched, recent, download, ME, self_names=['A0喵喵代发 澳洲直邮代购'],
+                       clock=lambda: clock, sleeper=lambda s: None, spawn=lambda fn: fn())
+    return desk, m, col, sched, store
+
+
+def rows(t):
+    return [{'username': G, 'last_time': t}, {'username': 'wxid_x', 'last_time': t}]
+
+
+def test_helpers():
+    assert at_wxids(Msg([ME, 'wxid_b'])) == [ME, 'wxid_b']
+    assert at_wxids(Msg()) == []
+    assert strip_mention('@A0喵喵代发 澳洲直邮代购 你把这份学一下', ['A0喵喵代发 澳洲直邮代购']) == '你把这份学一下'
+    assert strip_mention('@小秘 提醒@张三 交表', []) == '提醒@张三 交表'.strip()
+
+
+def test_staff_at_goes_to_expert_with_context(tmp_path):
+    items = [item(1, '悉尼:喵喵生活管家', '[图片]', kind='image', t=990),
+             item(2, '美杜莎Heidi', '这是同行的', t=995)]
+    desk, m, col, _s, store = _desk(tmp_path, items)
+    names = lambda u: GN  # noqa: E731
+    desk.scan(rows(995), names)                       # 第一次：只记基线
+    store['items'].append(item(3, 'benny', '@A0喵喵代发 澳洲直邮代购 把这份清洁表学习一下', [ME], t=1000))
+    desk.scan(rows(1000), names)
+    assert len(col.calls) == 1
+    who, msgs, speaker, ctx, files = col.calls[0]
+    assert who == SHARED and msgs == ['把这份清洁表学习一下'] and GN in speaker and 'benny' in speaker
+    assert '这是同行的' in ctx and '已存成文件' in ctx and len(files) == 1 and os.path.exists(files[0])
+    assert m.sent[0] == (GN, '好的，学会了', 'benny') and m.sent[1] == (GN, '第二句', None)
+    desk.scan(rows(1000), names)                      # 没变化：不重复
+    desk.scan(rows(1001), names)                      # 变了但还是那条：也不重复
+    assert len(col.calls) == 1
+
+
+def test_customer_at_and_plain_messages_ignored(tmp_path):
+    desk, m, col, _s, store = _desk(tmp_path, [])
+    desk.scan(rows(1), lambda u: GN)
+    store['items'] += [item(5, '客户张三', '@小秘 多少钱', [ME], t=10),
+                       item(6, 'benny', '大家好', t=11),
+                       item(7, 'benny', '@别人 看下', ['wxid_other'], t=12)]
+    desk.scan(rows(12), lambda u: GN)
+    assert col.calls == [] and m.sent == []
+
+
+def test_skip_legacy_group(tmp_path):
+    desk, m, col, _s, store = _desk(tmp_path, [])
+    desk.skip_group = lambda name: True
+    desk.scan(rows(1), lambda u: GN)
+    store['items'].append(item(5, 'benny', '@小秘 干活', [ME], t=10))
+    desk.scan(rows(10), lambda u: GN)
+    assert col.calls == []
+
+
+def test_reminder_in_group_goes_back_with_at(tmp_path):
+    desk, m, col, sched, store = _desk(tmp_path, [])
+    desk.scan(rows(1), lambda u: GN)
+    store['items'].append(item(5, 'benny', '@小秘 明天 9 点提醒我交报表', [ME], t=10))
+    desk.scan(rows(10), lambda u: GN)
+    assert col.calls == []
+    assert m.sent[-1][0] == GN and m.sent[-1][2] == 'benny' and '提醒你：交报表' in m.sent[-1][1]
+    t = sched.tasks()[0]
+    sched.now = lambda: dt.datetime(2026, 12, 5, 9, 0)
+    sched.tick()
+    assert m.sent[-1] == (GN, '交报表', 'benny')
+    assert t['kind'] == 'self'
+
+
+def test_remind_everyone_no_at(tmp_path):
+    desk, m, col, sched, store = _desk(tmp_path, [])
+    desk.scan(rows(1), lambda u: GN)
+    store['items'].append(item(5, 'benny', '@小秘 明天 9 点提醒大家交报表', [ME], t=10))
+    desk.scan(rows(10), lambda u: GN)
+    sched.now = lambda: dt.datetime(2026, 12, 5, 9, 0)
+    sched.tick()
+    assert m.sent[-1] == (GN, '交报表', None)
+
+
+def test_confirm_without_at(tmp_path):
+    """发给别人要确认：他在群里直接回「确认」（不 @）也认。"""
+    desk, m, col, sched, store = _desk(tmp_path, [])
+    sched.parse = lambda text, owner, now: {
+        'is_schedule': True, 'target_type': 'person', 'target': '小李', 'text': '开会', 'repeat': 'none',
+        'weekdays': [], 'monthday': 0, 'time': '09:00', 'date': '2026-12-05', 'missing': ''}
+    desk.scan(rows(1), lambda u: GN)
+    store['items'].append(item(5, 'benny', '@小秘 明天 9 点给小李发：开会', [ME], t=10))
+    desk.scan(rows(10), lambda u: GN)
+    assert '回「确认」' in m.sent[-1][1] and m.sent[-1][2] == 'benny'
+    store['items'].append(item(6, 'benny', '确认', t=11))
+    desk.scan(rows(11), lambda u: GN)
+    assert '定好了' in m.sent[-1][1] and len(sched.tasks()) == 1

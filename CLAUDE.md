@@ -163,6 +163,12 @@
 - **定时任务（v2026.12.3.21 用户要求）**：`assistant/schedule.py` 的 `ScheduleDesk`。只给工作同事用（`_run_batch` WORKER 分支里、交给专家之前；开头点名专家的不走定时）。`looks_like_schedule` 先用关键词过滤（含「提醒」，或时间词 + 给/在…发），再用 Chat 模型按 `PARSE_PROMPT` 解析成 JSON（模型说不是定时就照常交给专家）。提醒自己：直接定、到点只发内容（用户选格式 C）；发给别人/群：`make_db_resolver` 在微信库里模糊找（名字含这几个字、不分大小写，v2026.12.4.0 用户要求；多个就列出来回数字选，`_choosing`），，先回确认，「确认/取消」（有待确认时 `wait_seconds` 只等 RELAY_WAIT）。存 `workspace/schedules.json`（配置页 `/schedules` 也读写，所以每次用前比 mtime 重读）。`tick` 每 10 秒；晚 `SCHEDULE_LATE_GRACE_MINUTES`（30）分钟内照发，再晚标 missed 通知设的人，可「补发 N」；发送失败也通知。时间不限（用户要求）。⏳ 没用真模型测过解析（开发机的 space-bunny-free 不可用），没实机测。
 - 待定：用户提到"把表格上传到下单平台"需要浏览器操作，平台和流程还没确定。
 
+## 任何群里 @机器人（2026-12-04 用户要求，v2026.12.4.3）
+- 用户的选择：只认自己人（`group.staff_names()` + `WORK_COLLEAGUE_LIST` + 勾选时企业微信账号），客户 @ 不理；上下文「智能分析」= 把群里最近 `GROUP_AT_CONTEXT_MINUTES`（30）分钟的聊天 + 最多 `GROUP_AT_MAX_MEDIA`（9）个图片/文件（存到 `workspace/colleagues/全公司/群资料/<群>_<时间>/`）交给专家，专家自己判断用哪几张；专家记忆**全公司共享**（所有群的 @ 都记在 `group_at.SHARED`=「全公司」名下，复用 `ColleagueDesk`，私聊同事仍各自一份）；群里设的提醒发回这个群并 @他，「提醒大家/所有人/各位」不 @。
+- `assistant/group_at.py` 的 `GroupAtDesk`：挂在会话扫描 `on_scan` 上（依赖 `CUSTOMER_AUTO_DISCOVER`，默认开）。第一次只记基线；群的 last_time 变了就 `GetRecentItems(群, since)` 读新消息，`at_wxids(msg)` 解析 source 里的 `<atuserlist>`（**要带 shard 读 `get_message_row`**，local_id 跨分片重号，不带会读错行、刷警告）；含机器人 wxid 且是自己人 → 等 `GROUP_AT_WAIT_SECONDS`（8）秒 → 先试定时（`ScheduleDesk.handle(group_owner(群, 人))`），不是就交专家。`(群, local_id)` 去重。等确认/选人时群里不 @ 的「确认」「2」也认。
+- `ScheduleDesk` 的 owner 可以是「群名\x1f人名」（`schedule.group_owner`/`split_owner`），`_say` 发回群并 @；任务 `at: False` 表示提醒大家。`ColleagueDesk.handle(who, msgs, reply=, speaker=, context=, files=)`：reply 是 `group_at.GroupReply`（第一句 @人）。
+- 监听名单里、又不是客户群的群（原版陪聊群）跳过，避免和原来的群聊回复重复。开发机真实数据只读验证：能读出 atuserlist、上下文和图片能存成文件（没下载原图时是缩略图）。⏳ 未在真实微信上测（回复真 @、提醒发群）。
+
 ## 性能（2026-12-04 用户要求，v2026.12.4.1）
 - 实测 CodeBuddy 只回一个字也要 7～8 秒（偶尔 29 秒），是它自己的启动+模型，代码改不了。同事消息默认合并等 20 秒（配置页每人可改）。
 - `check_inactive_users` 以前在任何消息发送中（`is_sending_message`）都不分派；现在 `integration.takes_batch(who)` 为真（助理处理的角色）就不等，助理本来就在后台线程里处理，发送仍排队。

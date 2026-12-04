@@ -163,6 +163,7 @@ class _State:
         self.group_names = {}        # 群 username -> (群名, 查的时间)；60 秒后重查
         self.group_listen_fail = {}  # 群名 -> 上次监听失败的时间
         self.wecom = None            # 企业微信桥接（WECOM_ENABLE 打开后才有）
+        self.group_at = None         # 任何群里自己人 @机器人（group_at.GroupAtDesk）
         self._agent = None
         self._agent_lock = threading.Lock()
         self.watcher = None
@@ -234,18 +235,55 @@ def setup(wx, get_config, user_names, add_listen, sending_guard, llm_factory):
         if db is None:
             log.warning('[助理] 拿不到微信数据库，新客户自动发现不可用')
         else:
+            _S.group_at = _make_group_at(wx, db)
+
+            def on_scan(rows):
+                listen_customer_groups(rows, db.get_nickname)
+                if _S.group_at is not None and enabled():
+                    _S.group_at.scan(rows, _group_name_of(db))   # 任何群里自己人 @机器人
             _S.watcher = SessionWatcher(
                 list_sessions=lambda: db.get_sessions(limit=200),
                 nickname_of=db.get_nickname,
                 on_new_chat=_on_new_chat,
                 is_listened=lambda n: n in _S.user_names,
-                on_scan=lambda rows: listen_customer_groups(rows, db.get_nickname))
+                on_scan=on_scan)
             _S.watcher.start()
             log.info('[助理] 新客户自动发现已启动')
     _S.schedules.start()
     if not WECOM_SEALED:
         threading.Thread(target=_watch_wecom_switch, name='wecom-switch', daemon=True).start()
     return _S
+
+
+def _make_group_at(wx, db):
+    """任何群里自己人 @机器人 → 专家 / 提醒。拿不到自己的 wxid 就不开。"""
+    from .group_at import GroupAtDesk
+    try:
+        me = db.get_self_info() or {}
+    except Exception as e:
+        log.warning('[助理] 读不到机器人自己的微信号，群里 @ 功能不可用：%s', e)
+        return None
+    wxid = me.get('username') or ''
+    if not wxid:
+        return None
+    names = [me.get(k) for k in ('nick_name', 'nickname', 'remark', 'alias') if me.get(k)]
+    log.info('[助理] 群里 @ 我（%s）的自己人，任务交给专家 / 设提醒', names[0] if names else wxid)
+    return GroupAtDesk(
+        _S.m, _S.colleagues, _S.schedules,
+        recent=lambda u, since, limit: wx.GetRecentItems(u, since_ts=since, limit=limit),
+        download=lambda u, item, d: wx.DownloadItemMedia(u, item, save_dir=d),
+        self_wxid=wxid, self_names=names,
+        # 监听名单里、又不是客户群的群：归原来的陪聊逻辑管（它自己会回 @），这里不插手
+        skip_group=lambda name: name in _S.user_names and not group_matches(name))
+
+
+def _group_name_of(db):
+    def name_of(u):
+        cached = _S.group_names.get(u)
+        if cached and cached[0]:
+            return cached[0]
+        return db.get_nickname(u)
+    return name_of
 
 
 # ---------------------------------------------------------------- 企业微信

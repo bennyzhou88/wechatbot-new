@@ -187,6 +187,23 @@ def make_db_resolver(wx):
     return find
 
 
+GROUP_SEP = '\x1f'
+_EVERYONE = ('大家', '所有人', '各位', '群里', '本群', '这个群', '群里的人')
+
+
+def group_owner(group, person):
+    """在群里@机器人设的定时：设的人记成「群名\x1f人名」，回话和到点提醒都发回这个群并@他。"""
+    return f'{group}{GROUP_SEP}{person}'
+
+
+def split_owner(owner):
+    """→ (群名或 None, 人名)。"""
+    if GROUP_SEP in (owner or ''):
+        g, p = owner.split(GROUP_SEP, 1)
+        return g, p
+    return None, owner
+
+
 class ScheduleDesk:
     def __init__(self, messenger, parse=None, find=None, path=None, now=None):
         self.m = messenger
@@ -201,6 +218,13 @@ class ScheduleDesk:
         self._pending = {}           # 设的人 -> (待确认的任务, 过期时间)
         self._thread = None
         self._load(force=True)
+
+    def _say(self, owner, text, at=True):
+        """回话给设的人：私聊直接发；群里设的发回群并@他（at=False 不@）。"""
+        group, person = split_owner(owner)
+        if group:
+            return self.m.send_text(group, text, at=person if (at and person) else None)
+        return self.m.send_text(owner, text)
 
     # ------------------------------------------------------------ 存储（配置页也会改这个文件）
     def _load(self, force=False):
@@ -265,13 +289,13 @@ class ScheduleDesk:
                     return self._confirm(who)
                 if text in _CANCEL:
                     self._pending.pop(who, None)
-                    self.m.send_text(who, '好的，这条不定了。')
+                    self._say(who, '好的，这条不定了。')
                     return True
             if text in _HELP:
-                self.m.send_text(who, HELP_TEXT)
+                self._say(who, HELP_TEXT)
                 return True
             if text in _LIST:
-                self.m.send_text(who, self._list_text(who))
+                self._say(who, self._list_text(who))
                 return True
             m = _CANCEL_ID.match(text)
             if m:
@@ -282,11 +306,11 @@ class ScheduleDesk:
         if not looks_like_schedule(text) or self.parse is None:
             return False
         try:
-            info = self.parse(text, who, self.now()) or {}
+            info = self.parse(text, split_owner(who)[1], self.now()) or {}
         except Exception as e:
             log.warning('[助理] 解析定时任务失败：%s', e)
             if '提醒' in text:
-                self.m.send_text(who, '这句我没看懂时间，换个说法再说一次？\n\n' + HELP_TEXT)
+                self._say(who, '这句我没看懂时间，换个说法再说一次？\n\n' + HELP_TEXT)
                 return True
             return False
         if not info.get('is_schedule'):
@@ -301,13 +325,18 @@ class ScheduleDesk:
         target = str(info.get('target') or '').strip().strip('「」"“”')
         body = str(info.get('text') or '').strip()
         missing = str(info.get('missing') or '')
-        if kind != 'self' and target in ('', '我', '自己', who):
+        group, speaker = split_owner(who)
+        at_owner = True
+        if kind != 'self' and target in ('', '我', '自己', who, speaker):
             kind, target = 'self', ''
+        if group and (kind != 'self' and target in _EVERYONE + (group,)
+                      or kind == 'self' and any(w in text for w in _EVERYONE[:3])):
+            kind, target, at_owner = 'self', '', False     # 群里「提醒大家」：发回这个群，不@人
         if 'text' in missing or not body:
-            self.m.send_text(who, '到时候发什么内容？可以这样说：\n· 下午 3 点提醒我给客户回电话\n· 明天 9 点给小李发：记得交报价单')
+            self._say(who, '到时候发什么内容？可以这样说：\n· 下午 3 点提醒我给客户回电话\n· 明天 9 点给小李发：记得交报价单')
             return True
         if kind != 'self' and ('target' in missing or not target):
-            self.m.send_text(who, f'要发给谁？可以这样说：\n· 明天 9 点给小李发：{body}\n· 明天 9 点在「澳洲订单群」发：{body}')
+            self._say(who, f'要发给谁？可以这样说：\n· 明天 9 点给小李发：{body}\n· 明天 9 点在「澳洲订单群」发：{body}')
             return True
         repeat = {'kind': info.get('repeat') or 'none'}
         if repeat['kind'] not in ('none', 'daily', 'workday', 'weekly', 'monthly'):
@@ -334,26 +363,28 @@ class ScheduleDesk:
                 if repeat:
                     when = next_time(repeat, now)
         if when is None:
-            self.m.send_text(who, _TIME_HINT.format(x=body))
+            self._say(who, _TIME_HINT.format(x=body))
             return True
         if when <= now:
-            self.m.send_text(who, f'{when:%m-%d %H:%M} 已经过了，要哪天几点？换个时间再说一遍就行。')
+            self._say(who, f'{when:%m-%d %H:%M} 已经过了，要哪天几点？换个时间再说一遍就行。')
             return True
         task = {'owner': who, 'kind': kind, 'target': who, 'text': body,
                 'next': _now_str(when), 'repeat': repeat if repeat and repeat['kind'] != 'none' else {'kind': 'none'},
                 'source': text[:200], 'status': 'active'}
+        if not at_owner:
+            task['at'] = False
         self._choosing.pop(who, None)
         self._pending.pop(who, None)
         if kind == 'self':
             tid = self._add(task)
-            self.m.send_text(who, f'好的，{self._when_txt(task)} 提醒你：{body}\n'
+            self._say(who, f'好的，{self._when_txt(task)} 提醒你：{body}\n'
                                   f'（编号 {tid}。发「我的定时」查看全部，发「取消定时 {tid}」取消这条）')
             return True
         # 找人/找群：名字里含这几个字的都算（2026-12-04 用户要求：说 Heidi 找到好几个就问是哪个）
         what = '群' if kind == 'group' else '人'
         cands = list(self.find(target, 'group' if kind == 'group' else 'person') or [])
         if not cands:
-            self.m.send_text(who, f'微信里找不到名字里有「{target}」的{what}。'
+            self._say(who, f'微信里找不到名字里有「{target}」的{what}。'
                                   f'请用微信里显示的名字（设了备注就用备注）再说一遍。')
             return True
         if len(cands) == 1:
@@ -365,7 +396,7 @@ class ScheduleDesk:
             lines.append(f'（还有 {len(cands) - len(shown)} 个没列出来，名字说完整一点能找得更准）')
         lines.append('都不是就回「取消」，或者换个名字重新说一遍。')
         self._choosing[who] = (task, shown, now + dt.timedelta(minutes=_PENDING_MINUTES))
-        self.m.send_text(who, '\n'.join(lines))
+        self._say(who, '\n'.join(lines))
         return True
 
     def _when_txt(self, task):
@@ -378,7 +409,7 @@ class ScheduleDesk:
         task['target'] = target
         self._pending[who] = (task, self.now() + dt.timedelta(minutes=_PENDING_MINUTES))
         where = f'在群「{target}」里' if task['kind'] == 'group' else f'给「{target}」'
-        self.m.send_text(who, f'{self._when_txt(task)} {where}发：{task["text"]}\n'
+        self._say(who, f'{self._when_txt(task)} {where}发：{task["text"]}\n'
                               f'回「确认」定好，回「取消」不定。时间或内容不对，直接重新说一遍就行。')
         return True
 
@@ -393,7 +424,7 @@ class ScheduleDesk:
         if num.isdigit():
             i = int(num)
             if not 1 <= i <= len(cands):
-                self.m.send_text(who, f'回 1 到 {len(cands)} 之间的数字就行，都不是就回「取消」。')
+                self._say(who, f'回 1 到 {len(cands)} 之间的数字就行，都不是就回「取消」。')
                 return True
             pick = cands[i - 1]
         else:
@@ -403,7 +434,7 @@ class ScheduleDesk:
             return self._ask_confirm(who, task, pick[0])
         if text in _CANCEL:
             self._choosing.pop(who, None)
-            self.m.send_text(who, '好的，这条不定了。')
+            self._say(who, '好的，这条不定了。')
             return True
         self._choosing.pop(who, None)
         return False
@@ -421,7 +452,7 @@ class ScheduleDesk:
     def _confirm(self, who):
         task, _exp = self._pending.pop(who)
         tid = self._add(task)
-        self.m.send_text(who, f'好的，定好了（编号 {tid}）。发「我的定时」查看全部，发「取消定时 {tid}」取消这条。')
+        self._say(who, f'好的，定好了（编号 {tid}）。发「我的定时」查看全部，发「取消定时 {tid}」取消这条。')
         return True
 
     def _find(self, who, tid):
@@ -430,31 +461,31 @@ class ScheduleDesk:
     def _cancel(self, who, tid):
         t = self._find(who, tid)
         if not t:
-            self.m.send_text(who, f'没有编号 {tid} 的定时。发「我的定时」看看有哪些。')
+            self._say(who, f'没有编号 {tid} 的定时。发「我的定时」看看有哪些。')
             return True
         self._data['tasks'].remove(t)
         self._save()
-        self.m.send_text(who, f'好的，编号 {tid} 取消了：{self._line(t)}')
+        self._say(who, f'好的，编号 {tid} 取消了：{self._line(t)}')
         return True
 
     def _resend(self, who, tid):
         t = self._find(who, tid)
         if not t or t.get('status') != 'missed':
-            self.m.send_text(who, f'编号 {tid} 没有需要补发的。')
+            self._say(who, f'编号 {tid} 没有需要补发的。')
             return True
         ok = self._send(t)
         self._data['tasks'].remove(t)
         self._history(t, '已补发' if ok else '补发失败')
         self._save()
         if ok and t['kind'] != 'self':
-            self.m.send_text(who, f'补发好了：{self._line(t)}')
+            self._say(who, f'补发好了：{self._line(t)}')
         return True
 
     # ------------------------------------------------------------ 列表
     def _line(self, t):
         rep = describe_repeat(t.get('repeat'))
         when = f"{rep} {t['repeat']['time']}" if rep else t['next'][5:]
-        who = '提醒自己' if t['kind'] == 'self' else (f"群「{t['target']}」" if t['kind'] == 'group' else f"给「{t['target']}」")
+        who = ('提醒大家' if t.get('at') is False else '提醒自己') if t['kind'] == 'self' else (f"群「{t['target']}」" if t['kind'] == 'group' else f"给「{t['target']}」")
         tail = '（没发出去，可「补发 %d」）' % t['id'] if t.get('status') == 'missed' else ''
         return f"{when} {who}：{t['text']}{tail}"
 
@@ -469,9 +500,10 @@ class ScheduleDesk:
 
     # ------------------------------------------------------------ 到点发送
     def _send(self, t):
-        to = t['owner'] if t['kind'] == 'self' else t['target']
         try:
-            return self.m.send_text(to, t['text']) is not False
+            if t['kind'] == 'self':
+                return self._say(t['owner'], t['text'], at=t.get('at', True)) is not False
+            return self.m.send_text(t['target'], t['text']) is not False
         except Exception as e:
             log.error('[助理] 定时任务 %s 发送失败：%s', t.get('id'), e)
             return False
@@ -522,7 +554,7 @@ class ScheduleDesk:
                     self._data['tasks'].remove(cur)
                 self._save()
             for n in notes:
-                self.m.send_text(t['owner'], n)
+                self._say(t['owner'], n)
 
     def start(self, interval=10):
         if self._thread:

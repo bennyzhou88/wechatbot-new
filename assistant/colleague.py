@@ -136,19 +136,24 @@ class ColleagueDesk:
             return False
 
     # ------------------------------------------------------------ 处理
-    def handle(self, who, messages):
+    def handle(self, who, messages, reply=None, speaker=None, context='', files=()):
+        """who：记对话的人（群里@机器人时是全公司共用的 SHARED）。
+        reply(text) / reply_file(path)：回话发到哪里，不传就私聊回给 who（群里传发回群并@人的）。
+        speaker：真正说话的人（写进口气说明）；context / files：群里最近的聊天和图片文件，给专家参考。"""
         with self._lock:
             lock = self._who_locks.setdefault(who, threading.Lock())
         with lock:                       # 同一位同事的任务按顺序做
-            self._handle(who, messages)
+            self._handle(who, messages, reply, speaker or who, context, list(files or ()))
 
-    def _handle(self, who, messages):
+    def _handle(self, who, messages, reply=None, speaker=None, context='', extra_files=()):
+        out = reply or _PrivateReply(self.m, who)
+        speaker = speaker or who
         # bot.py 会在每条消息前加「[2026-12-03 Thursday 22:52:26] 」，不去掉的话点名专家认不出来
         msgs = [strip_timestamp(m or '').strip() for m in messages]
         text = '\n'.join(m for m in msgs if m).strip()
         p = self._person(who)
         if text in _LIST_WORDS:
-            self.m.send_text(who, self._list_text(who))
+            out.text(self._list_text(who))
             return
         if text in _RESET_WORDS or text in _EXIT_WORDS:
             # 只说「换个话题」「退出专家」：不再找之前点名的专家，回到默认，所有对话从头开始
@@ -158,7 +163,7 @@ class ColleagueDesk:
                 p['sessions'] = {}
                 self._save()
             d = self._current_expert(who)
-            self.m.send_text(who, '好的，换个新话题。' + (f'接下来交给{d["name"]}。' if d else ''))
+            out.text('好的，换个新话题。' + (f'接下来交给{d["name"]}。' if d else ''))
             return
         expert, rest = self._pick(text)
         if expert:
@@ -173,12 +178,12 @@ class ColleagueDesk:
             with self._lock:
                 p['sessions'].pop(key, None)
                 self._save()
-            self.m.send_text(who, f'好的，和{name}开始新的对话。')
+            out.text(f'好的，和{name}开始新的对话。')
             return
         files = [f for f in p.get('pending_files', []) if os.path.exists(f)]
-        if not rest and not files:
+        if not rest and not files and not extra_files:
             if expert:
-                self.m.send_text(who, f'好的，接下来的事交给{name}，请说具体要做什么。')
+                out.text(f'好的，接下来的事交给{name}，请说具体要做什么。')
             return
         sid = p['sessions'].get(key)
         resume = bool(sid)
@@ -188,7 +193,9 @@ class ColleagueDesk:
         if files:
             prompt += '\n\n我刚发来的文件（在你的工作目录里）：\n' + '\n'.join(
                 f'- {os.path.basename(f)}' for f in files)
-        prompt += '\n\n' + _TONE.format(who=who)
+        if context:
+            prompt += '\n\n' + context
+        prompt += '\n\n' + _TONE.format(who=speaker)
 
         # 15 秒内做完就直接回结果；做得久（或要排队）才先回一句「稍等」（2026-12-03 用户要求，不提 WorkBuddy/专家）
         acked = threading.Event()
@@ -199,7 +206,7 @@ class ColleagueDesk:
                 # 每次随机挑一句，同一个人不老收到一模一样的话（2026-12-03 用户选的）
                 pool = [s.strip() for s in settings.get_list('COLLEAGUE_ACK_MESSAGES') if str(s).strip()]
                 if pool:
-                    self.m.send_text(who, random.choice(pool))
+                    out.text(random.choice(pool))
 
         timer = threading.Timer(max(0.0, float(settings.get('COLLEAGUE_ACK_DELAY_SECONDS') or 0)), ack)
         timer.daemon = True
@@ -211,7 +218,7 @@ class ColleagueDesk:
                                      session_id=sid, resume=resume)
         except workbuddy.WorkBuddyError as e:
             log.warning('[助理] 同事 %s 的任务没做成：%s', who, e)
-            self.m.send_text(who, f'这个没弄好，麻烦再发一次试试（{e}）')
+            out.text(f'这个没弄好，麻烦再发一次试试（{e}）')
             return
         finally:
             timer.cancel()
@@ -222,8 +229,20 @@ class ColleagueDesk:
             self._save()
         reply = (res.get('text') or '').strip()
         for i in range(0, len(reply), _MAX_CHUNK):
-            self.m.send_text(who, reply[i:i + _MAX_CHUNK])
+            out.text(reply[i:i + _MAX_CHUNK])
         for f in res.get('files') or []:
-            if f in files:
+            if f in files or f in extra_files:
                 continue
-            self.m.send_file(who, f)
+            out.file(f)
+
+
+class _PrivateReply:
+    """默认：私聊回给同事本人。"""
+    def __init__(self, m, who):
+        self.m, self.who = m, who
+
+    def text(self, t):
+        return self.m.send_text(self.who, t)
+
+    def file(self, path):
+        return self.m.send_file(self.who, path)
