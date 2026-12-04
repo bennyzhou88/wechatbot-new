@@ -178,6 +178,7 @@
 ## 群里 @ 后专家「看不到图」（2026-12-04 实机，v2026.12.4.5）
 - 实机：14:18 @「上面两张同行报价分析一下」，图是 13:17 发的；@ 完 20 秒才引用「这张」「还有这张」。三个原因：① 只带 30 分钟内的聊天；② @ 后只等 8 秒，引用的两句没算进任务；③ `DownloadItemMedia` 不认 save_dir，员工群存档写的是微信缓存的相对路径（`..\..\..`），专家打不开（14:20 他重发图片，专家仍看不到）。
 - 修：`_followups` 等他停下 `GROUP_AT_QUIET_SECONDS`（25）秒、从 @ 算最多 `GROUP_AT_FOLLOW_MAX_SECONDS`（90）秒，接着说的拼进任务，记进 `_claimed`，员工群旁听不再交；`GROUP_AT_WAIT_SECONDS` 不用了（旧值已写进各人 config.py，所以换新键）。`context()` 文字 30 分钟（不够 `GROUP_AT_MIN_LINES` 20 条往前补，跨天写日期），图片/文件看 `GROUP_AT_MEDIA_HOURS`（24）小时，引用的最先。`wxbot.WeChat.GetQuotedItem`：引用 XML `<refermsg>` 的 `svrid`/`type` 对 `get_image_rows` 的 `server_id`（文件/视频逐行 `get_message_row`），开发机真实数据验证 18→7、19→8。`_line` 把引用写成「这张 [引用 X 12-04 13:17 发的 图片，已存成文件 …]」。`_archive` 复制进「附件」。`WxMessage._full_row` 现在带 shard 读。
+- v2026.12.4.6（用户要求）：群里 @ 后答复没 @ 人——「稍等」用掉了 `GroupReply` 的第一句 @。现在 `GroupReply.ack` 发「稍等」也 @ 但不占第一句，`ColleagueDesk` 的 ack 用 `getattr(out, 'ack', out.text)`。员工群旁听（不 @ 的）回复仍不 @ 人。
 - 开发机实测 CodeBuddy 默认模型能用 Read 看懂 jpg（16 秒，价格读对）。专家换成不支持图片的模型就看不到图。
 
 ## 性能（2026-12-04 用户要求，v2026.12.4.1）

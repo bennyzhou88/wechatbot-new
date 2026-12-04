@@ -89,10 +89,14 @@ def allowed(sender, sender_id=''):
 
 
 class GroupReply:
-    """回话发回群里：第一句 @ 说话的人，之后的不再 @。"""
+    """回话发回群里：第一句 @ 说话的人，之后的不再 @。
+    先回的「稍等」（ack）也 @ 他，但不算第一句：真正的答复还会 @（v2026.12.4.6 用户要求）。"""
     def __init__(self, m, group, person):
         self.m, self.group, self.person = m, group, person
         self._first = True
+
+    def ack(self, t):
+        return self.m.send_text(self.group, t, at=self.person)
 
     def text(self, t):
         at = self.person if self._first else None

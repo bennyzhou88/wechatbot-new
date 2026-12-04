@@ -324,6 +324,24 @@ def test_archive_copies_media_into_folder(tmp_path):
     assert '员工群资料' in open(os.path.join(os.path.dirname(att), md), encoding='utf-8').read()
 
 
+def test_group_answer_still_at_after_ack(tmp_path, monkeypatch):
+    """群里 @ 它：先回的「稍等」@ 他，做完的答复也要 @ 他（以前「稍等」把 @ 用掉了）。"""
+    import time as _t
+    from assistant import colleague, workbuddy
+    from assistant.group_at import GroupReply
+    settings.configure(overrides={'ASSISTANT_WORK_DIR': str(tmp_path / 'ws'), 'WORKBUDDY_ENABLE': True,
+                                  'COLLEAGUE_ACK_DELAY_SECONDS': 0, 'COLLEAGUE_ACK_MESSAGES': ['稍等']})
+
+    def slow(prompt, d, **kw):
+        _t.sleep(0.3)
+        return {'text': '报价整理好了', 'files': [], 'expert': ''}
+    monkeypatch.setattr(workbuddy, 'run_task', slow)
+    m = Msgr()
+    desk = colleague.ColleagueDesk(m, state_path=str(tmp_path / 'st.json'))
+    desk.handle(SHARED, ['分析一下'], reply=GroupReply(m, GN, 'benny'))
+    assert m.sent == [(GN, '稍等', 'benny'), (GN, '报价整理好了', 'benny')]
+
+
 def test_passive_colleague_silent(tmp_path, monkeypatch):
     """旁听：专家说「不回复」就什么都不发，也不回「稍等」、不认口令。"""
     from assistant import colleague, workbuddy

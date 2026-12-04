@@ -236,7 +236,8 @@ class ColleagueDesk:
                 # 每次随机挑一句，同一个人不老收到一模一样的话（2026-12-03 用户选的）
                 pool = [s.strip() for s in settings.get_list('COLLEAGUE_ACK_MESSAGES') if str(s).strip()]
                 if pool:
-                    out.text(random.choice(pool))
+                    # 群里：「稍等」也 @ 他，但不占掉 @，真正的答复还要再 @ 一次（2026-12-04 用户要求）
+                    getattr(out, 'ack', out.text)(random.choice(pool))
 
         timer = threading.Timer(max(0.0, float(settings.get('COLLEAGUE_ACK_DELAY_SECONDS') or 0)), ack)
         timer.daemon = True
