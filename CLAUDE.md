@@ -184,6 +184,7 @@
 ## 模型服务商库（2026-12-04 用户要求，v2026.12.4.7）
 - 用户选「服务商库 + 一键从 Cherry Studio 导入」，机器人电脑上也装了 Cherry Studio 并填好 Key（导入只读本机）。
 - `model_providers.py`：库存在 config.py `MODEL_PROVIDERS`（[{id,name,base_url,api_key,models:[{id,vision}],source}]，DEFAULTS 里有，配置页会补键）。`read_cherry()` 复制 `%APPDATA%\CherryStudio\Data\cherrystudio.sqlite`(+wal/shm) 再读 `user_provider`（`api_keys` 是明文 JSON [{key,isEnabled}]，`endpoint_configs` 自定义地址）和 `user_model`（capabilities/input_modalities 判能否看图）；内置服务商按 `PRESET_URLS` 补地址（取自 Cherry Studio 2.2.6 安装包：CherryIN `open.cherryin.net/v1`、豆包 `ark.cn-beijing.volces.com/api/v3`、魔搭 `api-inference.modelscope.cn/v1`、Google `generativelanguage.googleapis.com/v1beta/openai`）。开发机实测 6 家导入、`/models` 全部能抓（Google 67、CherryIN 178、硅基 92、智谱 13、豆包 50、魔搭 40）。
+- v2026.12.4.9（用户确认删）：「联网搜索配置」页删了 ONLINE_BASE_URL / ONLINE_MODEL / ONLINE_API_KEY 三个输入和它们的初始化脚本（不删脚本会在 DOMContentLoaded 里报 null 中断后面的初始化），改成显示现在的模型 + 指向模型服务商页；表单里没有这三个键，`submit_config` 就不动它们。`SUGGESTIONS` 加了 WeAPIs `https://vg.v1api.cc/v1`。Chat/识图/辅助页上的重复项还留着，用户没决定。
 - 配置页「模型服务商」（`/model_providers` GET/POST action=import_cherry/add/delete/set_key/refresh/use）：「用在哪里」把服务商+模型写进原来的键（`SLOTS`：chat→DEEPSEEK_BASE_URL/DEEPSEEK_API_KEY/MODEL，vision→MOONSHOT_*，assistant→ASSISTANT_*，online→ONLINE_*），bot.py 不用改、重启生效；保存后页面自动刷新（否则其它页表单是旧值，「启动机器人」会存回去）。Key 在网页上打码；`/test_model` 支持 `provider` 参数用库里的真 Key。AMD Radeon（`developer.amd.com.cn/radeon/api/v1`）在手动添加的候选里，没测过。
 
 ## 配置页给别的电脑访问（2026-12-04 用户要求，v2026.12.4.8）

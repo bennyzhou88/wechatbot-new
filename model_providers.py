@@ -42,6 +42,7 @@ PRESET_NAMES = {
 # 手动添加时可以直接选的常用服务商
 SUGGESTIONS = [
     {'name': 'AMD Radeon', 'base_url': 'https://developer.amd.com.cn/radeon/api/v1'},
+    {'name': 'WeAPIs（联网搜索）', 'base_url': 'https://vg.v1api.cc/v1'},
     {'name': '硅基流动', 'base_url': PRESET_URLS['silicon']},
     {'name': '智谱开放平台', 'base_url': PRESET_URLS['zhipu']},
     {'name': '豆包（火山引擎 Ark）', 'base_url': PRESET_URLS['doubao']},

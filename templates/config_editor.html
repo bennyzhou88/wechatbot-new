@@ -1484,99 +1484,7 @@ a:hover { color: #06ad56 !important; }
             document.querySelectorAll('#reminder-list').forEach(container => {
                 container.addEventListener('input', debounce(saveReminders, 500));
             });
-            const onlineApiProvider = document.getElementById('onlineApiProvider');
-            const customOnlineApiUrl = document.getElementById('customOnlineApiUrl');
-            const finalOnlineApiUrl = document.getElementById('finalOnlineApiUrl');
-            const onlineModelSelect = document.getElementById('onlineModelSelect');
-            const customOnlineModel = document.getElementById('customOnlineModel');
-            const finalOnlineModel = document.getElementById('finalOnlineModel');
-
-            function updateOnlineModelOptions() {
-                let options = [];
-                const apiUrl = onlineApiProvider.value;
-                const savedModel = finalOnlineModel.value;
-
-                if (isWeAPIsUrlSync(apiUrl)) {
-                    options = [
-                        { value: 'net-gpt-4o-mini', text: 'net-gpt-4o-mini (推荐)' },
-                        { value: 'deepseek-r1-searching', text: 'deepseek-r1-searching' },
-                        { value: 'other', text: '其它' }
-                    ];
-                } else {
-                    options = [ { value: 'other', text: '其它' } ];
-                }
-
-                onlineModelSelect.innerHTML = '';
-                let modelInOptions = false;
-                options.forEach(opt => {
-                    const optionElement = document.createElement('option');
-                    optionElement.value = opt.value;
-                    optionElement.textContent = opt.text;
-                    if (opt.value === savedModel) {
-                        optionElement.selected = true;
-                        modelInOptions = true;
-                    }
-                    onlineModelSelect.appendChild(optionElement);
-                });
-
-                if (!modelInOptions && savedModel) {
-                    onlineModelSelect.value = 'other';
-                    customOnlineModel.value = savedModel;
-                } else if (modelInOptions && onlineModelSelect.value !== 'other'){
-                     customOnlineModel.value = '';
-                }
-
-                finalOnlineModel.value = savedModel || (onlineModelSelect.value === 'other' ? customOnlineModel.value : onlineModelSelect.value);
-                onlineModelSelect.dispatchEvent(new Event('change'));
-            }
-
-            if (onlineApiProvider.value === 'other') {
-                customOnlineApiUrl.style.display = 'block';
-            } else {
-                customOnlineApiUrl.style.display = 'none';
-                finalOnlineApiUrl.value = onlineApiProvider.value;
-            }
-            updateOnlineModelOptions();
-
-            if (onlineModelSelect.value === 'other') {
-                 customOnlineModel.style.display = 'block';
-            } else {
-                 customOnlineModel.style.display = 'none';
-            }
-
-
-            onlineApiProvider.addEventListener('change', async function() {
-                if (this.value === 'other') {
-                    customOnlineApiUrl.style.display = 'block';
-                    finalOnlineApiUrl.value = customOnlineApiUrl.value;
-                } else {
-                    customOnlineApiUrl.style.display = 'none';
-                    if (this.value === 'https://vg.v1api.cc/v1' || WEAPIS_NODES.some(node => this.value.startsWith(node))) {
-                        // 选择WeAPIs时检测可用节点
-                        const availableUrl = await selectAvailableWeAPIsNode();
-                        this.value = availableUrl;
-                        finalOnlineApiUrl.value = availableUrl;
-                    } else {
-                        finalOnlineApiUrl.value = this.value;
-                    }
-                }
-                updateOnlineModelOptions();
-            });
-            customOnlineApiUrl.addEventListener('input', () => {
-                finalOnlineApiUrl.value = customOnlineApiUrl.value;
-            });
-            onlineModelSelect.addEventListener('change', function() {
-                if (this.value === 'other') {
-                    customOnlineModel.style.display = 'block';
-                    finalOnlineModel.value = customOnlineModel.value;
-                } else {
-                    customOnlineModel.style.display = 'none';
-                    finalOnlineModel.value = this.value;
-                }
-            });
-            customOnlineModel.addEventListener('input', () => {
-                finalOnlineModel.value = customOnlineModel.value;
-            });
+            // 联网搜索的地址/模型/Key 改到「模型服务商」页选（v2026.12.4.9）
 
             const apiProviderSelect = document.getElementById('apiProvider');
             const customApiUrlInput = document.getElementById('customApiUrl');
@@ -5753,26 +5661,9 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
                         </div>
                     </div>
                     <div class="form-group">
-                        <label>联网API服务商：</label>
-                        <select id="onlineApiProvider" name="temp_ONLINE_BASE_URL">
-                            <option value="https://vg.v1api.cc/v1" {% if config.ONLINE_BASE_URL=='https://vg.v1api.cc/v1' %}selected{% endif %}>WeAPIs</option>
-                            <option value="other" {% if config.ONLINE_BASE_URL not in ['https://vg.v1api.cc/v1'] %}selected{% endif %}>其它</option>
-                        </select>
-                        <input type="text" id="customOnlineApiUrl" class="custom-input" placeholder="请输入自定义联网API地址" {% if config.ONLINE_BASE_URL not in ['https://vg.v1api.cc/v1'] %} value="{{ config.ONLINE_BASE_URL }}" style="display:block;" {% endif %}>
-                        <input type="hidden" id="finalOnlineApiUrl" name="ONLINE_BASE_URL" value="{{ config.ONLINE_BASE_URL }}">
-                        <small>推荐使用WeAPIs，API Key可与Chat模型配置保持一致。<a href="https://vg.v1api.cc/register?aff=WnGO" target="_blank">[点击注册]</a></small>
-                    </div>
-                    <div class="form-group">
-                        <label>联网搜索模型：</label>
-                        <select id="onlineModelSelect" name="temp_ONLINE_MODEL"></select>
-                        <input type="text" id="customOnlineModel" class="custom-input" placeholder="请输入自定义模型名称 (请使用带联网功能的模型)" {% if config.ONLINE_MODEL not in ['deepseek-r1-searching','net-gpt-4o-mini'] %} value="{{ config.ONLINE_MODEL }}" style="display:block;" {% endif %}>
-                        <input type="hidden" id="finalOnlineModel" name="ONLINE_MODEL" value="{{ config.ONLINE_MODEL }}">
-                        <button type="button" class="fetch-models-btn" id="fetchModels_online" onclick="fetchModels('online')" title="按上方 API 地址与 API Key 调用 /models 接口，把返回的模型填进左侧下拉框">获取可用模型</button><button type="button" class="fetch-models-btn" id="testModel_online" onclick="testModel('online')" title="用上面填的地址、Key 和模型名真的发一句话，看模型能不能用" style="margin-left:6px;">测试模型</button><small style="margin-left:8px;">也可直接在输入框里手填自定义模型名。</small>
-                    </div>
-                    <div class="form-group">
-                        <label>联网API Key:</label>
-                        <input type="text" placeholder="sk-xxxxxxxxxx" name="ONLINE_API_KEY" value="{{ config.ONLINE_API_KEY }}" class="api-key-input">
-                        <small class="api-key-hint">{{ "出于安全考虑，已隐藏完整API Key。如需修改，请直接输入新的API Key。" if "*" in config.ONLINE_API_KEY else "" }}</small>
+                        <label>用哪个服务商和模型：</label>
+                        <div>现在：<b>{{ config.ONLINE_MODEL or "（没设置）" }}</b><small style="margin-left:8px;">{{ config.ONLINE_BASE_URL }}</small></div>
+                        <small>地址、模型、Key 在左侧「<a href="#" onclick="document.querySelector('a[data-target=section-model-providers]').click();return false;">模型服务商</a>」页的「用在哪里 → 联网搜索」里选（要选<b>带联网功能</b>的模型，比如 WeAPIs 的 deepseek-r1-searching、net-gpt-4o-mini；普通模型查不了网）。</small>
                     </div>
                     <div class="form-group">
                         <label>联网API温度 (0-1):</label>
