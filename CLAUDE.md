@@ -181,6 +181,11 @@
 - v2026.12.4.6（用户要求）：群里 @ 后答复没 @ 人——「稍等」用掉了 `GroupReply` 的第一句 @。现在 `GroupReply.ack` 发「稍等」也 @ 但不占第一句，`ColleagueDesk` 的 ack 用 `getattr(out, 'ack', out.text)`。员工群旁听（不 @ 的）回复仍不 @ 人。
 - 开发机实测 CodeBuddy 默认模型能用 Read 看懂 jpg（16 秒，价格读对）。专家换成不支持图片的模型就看不到图。
 
+## 模型服务商库（2026-12-04 用户要求，v2026.12.4.7）
+- 用户选「服务商库 + 一键从 Cherry Studio 导入」，机器人电脑上也装了 Cherry Studio 并填好 Key（导入只读本机）。
+- `model_providers.py`：库存在 config.py `MODEL_PROVIDERS`（[{id,name,base_url,api_key,models:[{id,vision}],source}]，DEFAULTS 里有，配置页会补键）。`read_cherry()` 复制 `%APPDATA%\CherryStudio\Data\cherrystudio.sqlite`(+wal/shm) 再读 `user_provider`（`api_keys` 是明文 JSON [{key,isEnabled}]，`endpoint_configs` 自定义地址）和 `user_model`（capabilities/input_modalities 判能否看图）；内置服务商按 `PRESET_URLS` 补地址（取自 Cherry Studio 2.2.6 安装包：CherryIN `open.cherryin.net/v1`、豆包 `ark.cn-beijing.volces.com/api/v3`、魔搭 `api-inference.modelscope.cn/v1`、Google `generativelanguage.googleapis.com/v1beta/openai`）。开发机实测 6 家导入、`/models` 全部能抓（Google 67、CherryIN 178、硅基 92、智谱 13、豆包 50、魔搭 40）。
+- 配置页「模型服务商」（`/model_providers` GET/POST action=import_cherry/add/delete/set_key/refresh/use）：「用在哪里」把服务商+模型写进原来的键（`SLOTS`：chat→DEEPSEEK_BASE_URL/DEEPSEEK_API_KEY/MODEL，vision→MOONSHOT_*，assistant→ASSISTANT_*，online→ONLINE_*），bot.py 不用改、重启生效；保存后页面自动刷新（否则其它页表单是旧值，「启动机器人」会存回去）。Key 在网页上打码；`/test_model` 支持 `provider` 参数用库里的真 Key。AMD Radeon（`developer.amd.com.cn/radeon/api/v1`）在手动添加的候选里，没测过。
+
 ## 性能（2026-12-04 用户要求，v2026.12.4.1）
 - 实测 CodeBuddy 只回一个字也要 7～8 秒（偶尔 29 秒），是它自己的启动+模型，代码改不了。同事消息默认合并等 20 秒（配置页每人可改）。
 - `check_inactive_users` 以前在任何消息发送中（`is_sending_message`）都不分派；现在 `integration.takes_batch(who)` 为真（助理处理的角色）就不等，助理本来就在后台线程里处理，发送仍排队。

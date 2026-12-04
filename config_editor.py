@@ -879,7 +879,16 @@ _MODEL_KEY_FIELDS = {'DEEPSEEK_API_KEY', 'MOONSHOT_API_KEY', 'ONLINE_API_KEY',
 
 
 def _model_request_params(data):
-    """从请求里取 (接口地址, API Key)。页面上 Key 显示成带 * 的隐藏版时，用 config.py 里存的真 Key。"""
+    """从请求里取 (接口地址, API Key)。页面上 Key 显示成带 * 的隐藏版时，用 config.py 里存的真 Key。
+    带 provider（模型服务商库里的编号）时用库里存的地址和 Key。"""
+    pid = str(data.get('provider') or '').strip()
+    if pid:
+        try:
+            p = _provider_by_id(parse_config(), pid)
+        except Exception:
+            p = None
+        if p:
+            return p['base_url'], p['api_key']
     base = str(data.get('base_url') or '').strip().rstrip('/')
     for tail in ('/chat/completions', '/models'):
         if base.endswith(tail):
@@ -954,6 +963,101 @@ def list_models():
         if name and str(name) not in names:
             names.append(str(name))
     return jsonify({'ok': True, 'url': url, 'models': sorted(names)})
+
+
+# ---------------------------------------------------------------- 模型服务商库（v2026.12.4.7）
+def _provider_by_id(cfg, pid):
+    import model_providers as MP
+    return next((p for p in MP.clean(cfg.get('MODEL_PROVIDERS') or []) if p['id'] == pid), None)
+
+
+def _providers_state(cfg, **extra):
+    import model_providers as MP
+    lib = cfg.get('MODEL_PROVIDERS') or []
+    out = {'providers': MP.public(lib), 'slots': MP.slot_state(cfg, lib),
+           'suggestions': MP.SUGGESTIONS, 'cherry_found': os.path.exists(MP.cherry_db_path())}
+    out.update(extra)
+    return out
+
+
+def _save_providers(lib):
+    cfg = parse_config()
+    if 'MODEL_PROVIDERS' not in cfg:
+        validate_config()       # 老 config.py 先补上这个键，update_config 只改已有的行
+    update_config({'MODEL_PROVIDERS': lib})
+
+
+@app.route('/model_providers', methods=['GET', 'POST'])
+@login_required
+def model_providers():
+    """模型服务商库：GET 看；POST {action: import_cherry / add / delete / set_key / refresh / use}。"""
+    import model_providers as MP
+    try:
+        cfg = parse_config()
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+    if request.method == 'GET':
+        return jsonify(_providers_state(cfg))
+    data = request.get_json(silent=True) or {}
+    action = str(data.get('action') or '')
+    lib = MP.clean(cfg.get('MODEL_PROVIDERS') or [])
+    msg = ''
+    try:
+        if action == 'import_cherry':
+            got, note = MP.read_cherry()
+            if not got:
+                return jsonify(_providers_state(cfg, ok=False, message=note or 'Cherry Studio 里没有填了 Key 的服务商。'))
+            lib, added, updated = MP.merge(lib, got)
+            msg = f'从 Cherry Studio 导入了 {len(got)} 个服务商（新增 {added}，更新 {updated}）。' + (('\n' + note) if note else '')
+        elif action == 'add':
+            name = str(data.get('name') or '').strip()[:40]
+            base = MP.norm_url(data.get('base_url'))
+            key = str(data.get('api_key') or '').strip()
+            if not name or not base.startswith(('http://', 'https://')):
+                return jsonify({'error': '请填名称和以 http:// 或 https:// 开头的接口地址'}), 400
+            pid = 'm-' + MP.slug(name)
+            p = {'id': pid, 'name': name, 'base_url': base, 'api_key': key, 'models': [], 'source': 'manual'}
+            try:
+                MP.refresh(p, MP.fetch_models(base, key))
+                msg = f'已添加「{name}」，抓到 {len(p["models"])} 个模型。'
+            except RuntimeError as e:
+                msg = f'已添加「{name}」，但没抓到模型列表：{e}\n可以稍后点「刷新模型」，或者用的时候手填模型名。'
+            lib = [x for x in lib if x['id'] != pid] + [p]
+        elif action in ('delete', 'set_key', 'refresh'):
+            p = next((x for x in lib if x['id'] == data.get('id')), None)
+            if p is None:
+                return jsonify({'error': '没找到这个服务商，请刷新页面'}), 404
+            if action == 'delete':
+                lib = [x for x in lib if x is not p]
+                msg = f'已删除「{p["name"]}」（已经用上它的地方不受影响）。'
+            elif action == 'set_key':
+                p['api_key'] = str(data.get('api_key') or '').strip()
+                msg = f'「{p["name"]}」的 Key 已更新。'
+            else:
+                try:
+                    MP.refresh(p, MP.fetch_models(p['base_url'], p['api_key']))
+                    msg = f'「{p["name"]}」现在有 {len(p["models"])} 个模型。'
+                except RuntimeError as e:
+                    _save_providers(lib)
+                    return jsonify(_providers_state(parse_config(), ok=False,
+                                                    message=f'「{p["name"]}」抓模型列表失败，保留原来的：{e}'))
+        elif action == 'use':
+            slot = str(data.get('slot') or '')
+            model = str(data.get('model') or '').strip()[:120]
+            p = next((x for x in lib if x['id'] == data.get('id')), None)
+            if slot not in MP.SLOTS or p is None or not model:
+                return jsonify({'error': '请选服务商和模型'}), 400
+            update_config(MP.slot_values(slot, p, model))
+            label = MP.SLOTS[slot][3].split('（')[0]
+            msg = f'「{label}」改用 {p["name"]} 的 {model}。机器人正在运行的话，要停止再启动才生效。'
+            return jsonify(_providers_state(parse_config(), ok=True, message=msg, reload=True))
+        else:
+            return jsonify({'error': '未知操作'}), 400
+        _save_providers(lib)
+    except Exception as e:
+        app.logger.error(f"模型服务商操作失败: {e}")
+        return jsonify({'error': str(e)}), 500
+    return jsonify(_providers_state(parse_config(), ok=True, message=msg))
 
 
 def _tiny_test_png():

@@ -4797,6 +4797,7 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
                 <li><a href="#" data-target="section-schedules"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M5 3.5L2.5 6M19 3.5L21.5 6"/></svg><span>定时任务</span></a></li>
                 <li class="nav-group">微信与模型</li>
                 <li><a href="#" data-target="section-wechat-account"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M11 18h2"/></svg><span>微信账号</span></a></li>
+                <li><a href="#" data-target="section-model-providers"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg><span>模型服务商</span></a></li>
                 <li><a href="#" data-target="section-chat-model"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="5" width="14" height="14" rx="2"/><path d="M9 9h6v6H9zM9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></svg><span>Chat 模型配置</span></a></li>
                 <li><a href="#" data-target="section-image-recognition"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg><span>图片/表情包识别</span></a></li>
                 <li><a href="#" data-target="section-online-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.8 2.5 15.2 0 18M12 3c-2.5 2.8-2.5 15.2 0 18"/></svg><span>联网搜索配置</span></a></li>
@@ -5281,6 +5282,152 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
                     }
                     document.getElementById('schRefresh').addEventListener('click', () => call());
                     document.querySelectorAll('a[data-target="section-schedules"]').forEach(a => a.addEventListener('click', () => call()));
+                    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => call());
+                    else call();
+                })();
+                </script>
+
+                <div id="section-model-providers" class="content-panel">
+                    <h2>模型服务商</h2>
+                    <small>
+                        把各家的地址、Key、模型列表放在这里，下面「用在哪里」直接选「服务商 → 模型」，不用再一个个填地址和 Key。<br>
+                        「从 Cherry Studio 导入」会读<b>这台电脑</b>上 Cherry Studio 里填好 Key 的服务商。改了用哪个模型后，机器人要<b>停止再启动</b>才生效。
+                    </small>
+                    <div class="form-group" style="margin-top:12px">
+                        <div class="duty-row">
+                            <button type="button" id="mpImport">从 Cherry Studio 导入</button>
+                            <button type="button" id="mpShowAdd" class="duty-btn-secondary">手动添加</button>
+                        </div>
+                        <div id="mpAdd" style="display:none;margin-top:10px">
+                            <div class="duty-row" style="flex-wrap:wrap;gap:8px">
+                                <input type="text" id="mpName" list="mpSuggest" placeholder="名称（可从列表选）" style="flex:1 1 160px">
+                                <datalist id="mpSuggest"></datalist>
+                                <input type="text" id="mpUrl" placeholder="接口地址，如 https://…/v1" style="flex:2 1 260px">
+                                <input type="password" id="mpKey" placeholder="API Key" autocomplete="off" style="flex:2 1 200px">
+                                <button type="button" id="mpAddBtn">添加</button>
+                            </div>
+                        </div>
+                        <div id="mpStatus" class="duty-status" aria-live="polite" style="white-space:pre-line"></div>
+                    </div>
+                    <h3>用在哪里</h3>
+                    <div class="form-group">
+                        <table class="wb-howto">
+                            <thead><tr><th style="width:24%">用途</th><th style="width:22%">服务商</th><th>模型</th><th style="width:16%"></th></tr></thead>
+                            <tbody id="mpSlots"></tbody>
+                        </table>
+                        <small>模型后面标「👁」的能看图，「图片/表情识别」要选这种。名字是按 Cherry Studio 的标记或模型名猜的，拿不准就点「测试」。</small>
+                    </div>
+                    <h3>服务商</h3>
+                    <div class="form-group">
+                        <table class="wb-howto">
+                            <thead><tr><th style="width:18%">名称</th><th>接口地址</th><th style="width:16%">Key</th><th style="width:8%">模型</th><th style="width:26%"></th></tr></thead>
+                            <tbody id="mpList"></tbody>
+                        </table>
+                    </div>
+                </div>
+                <script>
+                (function initModelProviders() {
+                    const list = document.getElementById('mpList'), slots = document.getElementById('mpSlots');
+                    const status = document.getElementById('mpStatus');
+                    if (!list) return;
+                    let state = null;
+                    const say = (t, err) => { status.textContent = t || ''; status.classList.toggle('error', !!err); };
+                    const el = (tag, text, cls) => { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; };
+                    const btn = (text, fn, secondary) => { const b = el('button', text, secondary ? 'duty-btn-secondary' : ''); b.type = 'button'; b.addEventListener('click', fn); return b; };
+                    async function call(body) {
+                        say(body ? '处理中…（抓模型列表可能要十几秒）' : '读取中…');
+                        try {
+                            const r = await fetch('/model_providers', body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : undefined);
+                            const j = await r.json();
+                            if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
+                            state = j; render();
+                            say(j.message || '', j.ok === false);
+                            if (j.reload) setTimeout(() => location.reload(), 1500);   // 其它页的表单要显示新值，否则「启动机器人」会把旧值存回去
+                            return j;
+                        } catch (e) { say('出错了：' + e.message, true); }
+                    }
+                    function modelOptions(sel, p, current) {
+                        sel.innerHTML = '';
+                        if (!p) { sel.appendChild(new Option(current ? current + '（现在用的）' : '先选服务商', current || '')); return; }
+                        const ids = (p ? p.models : []).map(m => m.id);
+                        if (current && !ids.includes(current)) sel.appendChild(new Option(current + '（现在用的）', current));
+                        (p ? p.models : []).forEach(m => sel.appendChild(new Option(m.id + (m.vision ? '  👁' : ''), m.id)));
+                        sel.appendChild(new Option('手填模型名…', '__custom'));
+                        if (current) sel.value = current;
+                    }
+                    function render() {
+                        const provs = state.providers || [];
+                        document.getElementById('mpImport').disabled = !state.cherry_found;
+                        document.getElementById('mpImport').title = state.cherry_found ? '' : '这台电脑上没找到 Cherry Studio';
+                        const dl = document.getElementById('mpSuggest'); dl.innerHTML = '';
+                        (state.suggestions || []).forEach(s => dl.appendChild(new Option(s.name, s.name)));
+                        // 用在哪里
+                        slots.innerHTML = '';
+                        Object.entries(state.slots || {}).forEach(([slot, s]) => {
+                            const r = el('tr');
+                            const c1 = el('td', s.label);
+                            const c2 = el('td'), ps = el('select');
+                            if (!s.provider) ps.appendChild(new Option(s.base_url ? '（现在：' + s.base_url.replace(/^https?:\/\//, '') + '）' : '（没设置）', ''));
+                            provs.forEach(p => ps.appendChild(new Option(p.name, p.id)));
+                            ps.value = s.provider || '';
+                            c2.appendChild(ps);
+                            const c3 = el('td'), ms = el('select'), mi = el('input');
+                            mi.type = 'text'; mi.placeholder = '模型名'; mi.style.display = 'none'; mi.style.marginTop = '4px';
+                            ms.style.maxWidth = '100%';
+                            const cur = () => provs.find(p => p.id === ps.value);
+                            modelOptions(ms, cur(), ps.value === s.provider ? s.model : '');
+                            ps.addEventListener('change', () => modelOptions(ms, cur(), ''));
+                            ms.addEventListener('change', () => { mi.style.display = ms.value === '__custom' ? '' : 'none'; });
+                            c3.append(ms, mi);
+                            const model = () => ms.value === '__custom' ? mi.value.trim() : ms.value;
+                            const c4 = el('td');
+                            c4.append(btn('保存', () => {
+                                if (!ps.value || !model()) return say('请选服务商和模型', true);
+                                call({ action: 'use', slot, id: ps.value, model: model() });
+                            }), document.createTextNode(' '), btn('测试', async () => {
+                                if (!ps.value || !model()) return say('请选服务商和模型', true);
+                                say('测试中…');
+                                try {
+                                    const r = await fetch('/test_model', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                        body: JSON.stringify({ provider: ps.value, model: model(), vision: slot === 'vision' }) });
+                                    const j = await r.json();
+                                    if (j.ok) say(`能用：${j.model} 回了「${j.reply}」（${j.seconds} 秒）`);
+                                    else say('不能用：' + j.error, true);
+                                } catch (e) { say('出错了：' + e.message, true); }
+                            }, true));
+                            r.append(c1, c2, c3, c4); slots.appendChild(r);
+                        });
+                        // 服务商
+                        list.innerHTML = '';
+                        if (!provs.length) { const r = el('tr'), c = el('td', '还没有服务商：点上面「从 Cherry Studio 导入」或「手动添加」'); c.colSpan = 5; r.appendChild(c); list.appendChild(r); }
+                        provs.forEach(p => {
+                            const r = el('tr');
+                            const c5 = el('td');
+                            c5.append(btn('刷新模型', () => call({ action: 'refresh', id: p.id }), true), document.createTextNode(' '),
+                                btn('换 Key', () => { const k = prompt(`「${p.name}」的新 API Key：`); if (k && k.trim()) call({ action: 'set_key', id: p.id, api_key: k.trim() }); }, true),
+                                document.createTextNode(' '),
+                                btn('删除', () => { if (confirm(`从列表里删除「${p.name}」？已经用上它的地方不受影响。`)) call({ action: 'delete', id: p.id }); }, true));
+                            r.append(el('td', p.name + (p.source === 'cherry' ? '（Cherry）' : '')), el('td', p.base_url),
+                                el('td', p.has_key ? p.api_key : '（没填）'), el('td', String(p.models.length)), c5);
+                            list.appendChild(r);
+                        });
+                    }
+                    document.getElementById('mpImport').addEventListener('click', () => call({ action: 'import_cherry' }));
+                    document.getElementById('mpShowAdd').addEventListener('click', () => {
+                        const a = document.getElementById('mpAdd'); a.style.display = a.style.display === 'none' ? '' : 'none';
+                    });
+                    document.getElementById('mpName').addEventListener('change', e => {
+                        const s = (state && state.suggestions || []).find(x => x.name === e.target.value.trim());
+                        if (s) document.getElementById('mpUrl').value = s.base_url;
+                    });
+                    document.getElementById('mpAddBtn').addEventListener('click', async () => {
+                        const name = document.getElementById('mpName').value.trim(), url = document.getElementById('mpUrl').value.trim();
+                        const key = document.getElementById('mpKey').value.trim();
+                        if (!name || !url) return say('请填名称和接口地址', true);
+                        const j = await call({ action: 'add', name, base_url: url, api_key: key });
+                        if (j && j.ok) { document.getElementById('mpName').value = ''; document.getElementById('mpUrl').value = ''; document.getElementById('mpKey').value = ''; }
+                    });
+                    document.querySelectorAll('a[data-target="section-model-providers"]').forEach(a => a.addEventListener('click', () => call()));
                     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', () => call());
                     else call();
                 })();
