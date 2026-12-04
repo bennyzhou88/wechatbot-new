@@ -1720,14 +1720,21 @@ class WeChat(_BaseWeChat):
             log.debug("解析被引用的消息失败: %s", e)
             return None
 
-    def DownloadItemMedia(self, who, item, save_dir=None):
-        """把 GetRecentItems 的一项（图片/视频/文件/表情）取到本地，返回文件路径；取不到返回 None。"""
+    def DownloadItemMedia(self, who, item, save_dir=None, prefer_full=False):
+        """把 GetRecentItems 的一项（图片/视频/文件/表情）取到本地，返回文件路径；取不到返回 None。
+
+        prefer_full：图片本机有大图就先给大图（只读本地，不动界面）——给专家看的图要用它，
+        否则拿到的常是缩略图，专家会自己去微信缓存目录找原图，那在专家的文件夹外面，会被拒绝。"""
         m = item.get("_msg")
         kind = item.get("kind")
         uname = self._as_session_username(who)
         lid = item.get("local_id")
         if not uname or lid is None:
             return None
+        if kind == "image" and prefer_full:
+            p = self._local_full_image(uname, item, save_dir)
+            if p:
+                return p
         try:
             if kind == "image":
                 p = m.download() if m is not None else None
@@ -1754,20 +1761,30 @@ class WeChat(_BaseWeChat):
         shard = (getattr(m, "_row", None) or {}).get("shard") if m is not None else None
         if not uname or lid is None:
             return None
-        try:
-            p = self._media.download_image(uname, lid, save_dir, tier="full", shard=shard)
-            if p:
-                return p
-        except Exception as e:
-            log.debug("读本机大图失败 (%s #%s): %s", who, lid, e)
+        p = self._local_full_image(uname, item, save_dir)
+        if p:
+            return p
         try:
             from drivers.base import ui_operation
             with ui_operation("点开原图"):
-                return self._media.download_image_original(
+                p = self._media.download_image_original(
                     uname, lid, save_dir, chat_name=chat_name or who, shard=shard,
                     timeout=timeout)
         except Exception as e:
             log.warning("点开原图失败 (%s #%s): %s", chat_name or who, lid, e)
+            p = None
+        # 点开后原图可能晚几秒才落到本机：没等到就再读一次本地
+        return p or self._local_full_image(uname, item, save_dir)
+
+    def _local_full_image(self, uname, item, save_dir=None):
+        """本机已有的大图（压缩版或原图）存到 save_dir，没有返回 None。只读，不动界面。"""
+        m = item.get("_msg")
+        shard = (getattr(m, "_row", None) or {}).get("shard") if m is not None else None
+        try:
+            return self._media.download_image(uname, item.get("local_id"), save_dir,
+                                              tier="full", shard=shard) or None
+        except Exception as e:
+            log.debug("读本机大图失败 (%s #%s): %s", uname, item.get("local_id"), e)
             return None
 
     def GetHistoryText(self, who, limit=30, max_chars=4000):

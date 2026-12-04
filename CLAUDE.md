@@ -205,6 +205,11 @@
 ## 用户列表从微信选人（2026-12-04 用户要求，v2026.12.4.12）
 - 「用户列表」（LISTEN_LIST）昵称框加 `list="listenSuggest"`，`initListenSuggest` 在 `#listen-list` 上委托 input 事件，调 `/wechat_people?q=&gq=` 同时提示联系人（显示名=备注优先）和群。新加的行同样生效。
 
+## 专家看图被拒绝（2026-12-04 实机，v2026.12.4.13）
+- 实机：专家对 `C:\Users\benny\Documents\wechatauto_media\…_40.jpg` 用 ViewImage 被拒、想用 PowerShell 放大缩略图也被拒。开发机用真 CodeBuddy 实测：**专家工作目录（cwd）里的图**原来的 `--allowedTools Read,…` 就能 ViewImage（不用加名单）；**cwd 外面的路径**即使工具在名单里也要审批，`-p` 下直接拒绝。只读 PowerShell（Get-ChildItem 等）是放行的，所以专家能自己找到缓存目录里的原图。
+- 原因：交给专家的是缩略图（`m.download()` 当时只有 _thumb），原图后来才到 `wechatauto_media`。修：`DownloadItemMedia(prefer_full=True)`（`integration._download_full`，GroupAtDesk 的 download 用它）先 `download_image(tier='full', save_dir)` 直接存进专家的文件夹；`FetchImageOriginal` 点开原图没等到时再读一次本地（`_local_full_image`）。开发机真实数据：有大图的 7 张直接进目标目录，只有缩略图的照旧。
+- 没改：不加 `--add-dir`、不开跳过确认（用户没要求）。
+
 ## 性能（2026-12-04 用户要求，v2026.12.4.1）
 - 实测 CodeBuddy 只回一个字也要 7～8 秒（偶尔 29 秒），是它自己的启动+模型，代码改不了。同事消息默认合并等 20 秒（配置页每人可改）。
 - `check_inactive_users` 以前在任何消息发送中（`is_sending_message`）都不分派；现在 `integration.takes_batch(who)` 为真（助理处理的角色）就不等，助理本来就在后台线程里处理，发送仍排队。

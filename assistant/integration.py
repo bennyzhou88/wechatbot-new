@@ -271,12 +271,22 @@ def _make_group_at(wx, db):
     return GroupAtDesk(
         _S.m, _S.colleagues, _S.schedules,
         recent=lambda u, since, limit: wx.GetRecentItems(u, since_ts=since, limit=limit),
-        download=lambda u, item, d: wx.DownloadItemMedia(u, item, save_dir=d),
+        download=_download_full(wx),
         fetch_original=_fetch_original(wx),
         quoted=(lambda u, item: wx.GetQuotedItem(u, item)) if hasattr(wx, 'GetQuotedItem') else None,
         self_wxid=wxid, self_names=names,
         # 监听名单里、又不是客户群的群：归原来的陪聊逻辑管（它自己会回 @），这里不插手
         skip_group=lambda name: name in _S.user_names and not group_matches(name))
+
+
+def _download_full(wx):
+    """给专家的图：本机有大图先拿大图（旧版 wxbot 没有 prefer_full 参数时照旧）。"""
+    def download(u, item, d):
+        try:
+            return wx.DownloadItemMedia(u, item, save_dir=d, prefer_full=True)
+        except TypeError:
+            return wx.DownloadItemMedia(u, item, save_dir=d)
+    return download
 
 
 def _fetch_original(wx):

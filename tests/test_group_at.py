@@ -356,3 +356,33 @@ def test_passive_colleague_silent(tmp_path, monkeypatch):
     assert m.sent == []
     desk.handle(SHARED, ['谁能报个价'], reply=GroupReply(m, GN, None), passive=True)
     assert m.sent == [(GN, '这个我来，报价 120', None)]
+
+
+def test_expert_images_prefer_local_full(tmp_path):
+    """给专家的图本机有大图就给大图、放进专家的文件夹；点原图超时后再读一次本地。"""
+    import wxbot
+
+    class Media:
+        def __init__(self):
+            self.full = {1: True, 2: False}
+            self.calls = []
+
+        def download_image(self, u, lid, save_dir=None, tier=None, shard=None):
+            self.calls.append((lid, tier))
+            if tier == 'full' and self.full.get(lid):
+                p = os.path.join(save_dir, '%s.jpg' % lid)
+                open(p, 'wb').write(b'big')
+                return p
+            return None
+
+        def download_image_original(self, u, lid, save_dir=None, **kw):
+            self.full[lid] = True           # 点开后原图晚一点才到，这次没等到
+            return None
+
+    w = wxbot.WeChat.__new__(wxbot.WeChat)
+    w._media = Media()
+    w._as_session_username = lambda who: who
+    p = w.DownloadItemMedia('g@chatroom', {'kind': 'image', 'local_id': 1}, save_dir=str(tmp_path), prefer_full=True)
+    assert p == os.path.join(str(tmp_path), '1.jpg')
+    p = w.FetchImageOriginal('g@chatroom', {'kind': 'image', 'local_id': 2}, save_dir=str(tmp_path))
+    assert p == os.path.join(str(tmp_path), '2.jpg')
