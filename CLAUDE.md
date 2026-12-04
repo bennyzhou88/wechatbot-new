@@ -214,6 +214,8 @@
 - 实机：专家调 `mcp__google-drive__updateGoogleSheet` 报「DeferExecuteTool 权限被拒」。CodeBuddy 的 MCP 工具都经 `DeferExecuteTool` 调用。开发机用临时 demo MCP（`--mcp-config … --strict-mcp-config`，不改用户配置）实测：`--allowedTools` 里写 `DeferExecuteTool`、`mcp__demo`、`mcp__demo__工具` **都无效**；`--settings '{"permissions":{"allow":["DeferExecuteTool(mcp__demo__*)"]}}'` 有效，且只放行这个插件（`DeferExecuteTool(mcp__other__x)` 不放行 demo）。
 - `WORKBUDDY_MCP_ALLOW`（插件名列表，默认空）→ `workbuddy.mcp_allow_rules` → `build_args` 加 `--settings`（开了跳过确认时不加）。配置页 WorkBuddy 专家页「允许专家用的外部插件」（`/workbuddy_experts` 的 `mcp_allow`；`mcp_known` 读 `~/.workbuddy/mcp.json` 等的插件名，跳过 disabled，只读名字）；输入框可直接贴 `mcp__名字__工具`。用机器人自己的 `default_runner` 实测：放行 demo 返回 4711，只放行 other 时 demo 仍失败。
 
+- v2026.12.4.15：开发机实测 `codebuddy -p` **不读** WorkBuddy 桌面版的 `~/.workbuddy/mcp.json`（用户在 WorkBuddy 里配好 google-drive，`-p` 里没有这个工具；`codebuddy mcp list` 也是空）。`workbuddy.mcp_config_file`：放行名单里、mcp.json 里开着的插件写成 `workspace/workbuddy_mcp/mcp.json`（不在专家工作目录里），`build_args` 加 `--mcp-config`（开了跳过确认也加）。google-drive 条目只有 command/args/env（GOOGLE_APPLICATION_CREDENTIALS 是凭据文件路径，不是密钥）。真 Drive 只读实测：没放行「被拒绝」，放行后找到 6 个文件。
+
 ## 性能（2026-12-04 用户要求，v2026.12.4.1）
 - 实测 CodeBuddy 只回一个字也要 7～8 秒（偶尔 29 秒），是它自己的启动+模型，代码改不了。同事消息默认合并等 20 秒（配置页每人可改）。
 - `check_inactive_users` 以前在任何消息发送中（`is_sending_message`）都不分派；现在 `integration.takes_batch(who)` 为真（助理处理的角色）就不等，助理本来就在后台线程里处理，发送仍排队。

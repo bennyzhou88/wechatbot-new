@@ -1547,3 +1547,23 @@ def test_workbuddy_mcp_allow_rules():
     settings.configure(overrides={'WORKBUDDY_MCP_ALLOW': ['google-drive'], 'WORKBUDDY_SKIP_PERMISSIONS': True})
     assert '--settings' not in wb.build_args('cb')
     settings.configure()
+
+
+def test_workbuddy_mcp_config_from_workbuddy_home(tmp_path):
+    import json
+    from assistant import workbuddy as wb
+    home = tmp_path / 'wbhome'
+    home.mkdir()
+    (home / 'mcp.json').write_text(json.dumps({'mcpServers': {
+        'google-drive': {'command': 'npx', 'args': ['-y', 'gd']},
+        'off': {'command': 'x', 'disabled': True},
+        'other': {'command': 'y'}}}), encoding='utf-8')
+    settings.configure(overrides={'WORKBUDDY_HOME': str(home), 'ASSISTANT_WORK_DIR': str(tmp_path / 'ws'),
+                                  'WORKBUDDY_MCP_ALLOW': ['google-drive', 'off', 'missing']})
+    args = wb.build_args('cb')
+    path = args[args.index('--mcp-config') + 1]
+    assert list(json.load(open(path, encoding='utf-8'))['mcpServers']) == ['google-drive']   # 只带放行的、开着的
+    settings.configure(overrides={'WORKBUDDY_HOME': str(home), 'ASSISTANT_WORK_DIR': str(tmp_path / 'ws'),
+                                  'WORKBUDDY_MCP_ALLOW': ['off']})
+    assert '--mcp-config' not in wb.build_args('cb')
+    settings.configure()

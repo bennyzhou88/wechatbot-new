@@ -61,6 +61,38 @@ def mcp_allow_rules(names):
     return out
 
 
+def mcp_config_file(names):
+    """放行的插件里、在 WorkBuddy 桌面版配置（~/.workbuddy/mcp.json）里开着的，写成一份
+    --mcp-config 文件，返回路径；没有返回 None。
+
+    codebuddy -p 不读 WorkBuddy 桌面版的插件配置（开发机实测：WorkBuddy 里配好的 google-drive，
+    命令行里根本没有），所以要显式传进去。文件放在 workspace/workbuddy_mcp/，不在专家的工作目录里。"""
+    names = [n for n in (names or []) if MCP_NAME.fullmatch(str(n or ''))]
+    if not names:
+        return None
+    home = str(settings.get('WORKBUDDY_HOME') or '').strip() or os.path.join(os.path.expanduser('~'), '.workbuddy')
+    try:
+        with open(os.path.join(home, 'mcp.json'), encoding='utf-8') as f:
+            servers = (json.load(f) or {}).get('mcpServers') or {}
+    except Exception:
+        return None
+    picked = {n: servers[n] for n in names
+              if isinstance(servers.get(n), dict) and servers[n].get('disabled') is not True}
+    if not picked:
+        return None
+    text = json.dumps({'mcpServers': picked}, ensure_ascii=False, indent=1)
+    path = os.path.join(settings.work_dir('workbuddy_mcp'), 'mcp.json')
+    try:
+        old = open(path, encoding='utf-8').read() if os.path.exists(path) else None
+        if old != text:
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write(text)
+    except Exception as e:
+        log.warning('[助理] 写 WorkBuddy 插件配置失败：%s', e)
+        return None
+    return path
+
+
 def build_args(exe, expert=None, session_id=None, resume=False):
     """expert：workbuddy_experts.list_experts() 里的一项，给了就让 WorkBuddy 的这个专家来做。
     session_id：接着同一段对话做（第一次 --session-id 新建，之后 --resume 续上；要在同一个目录里跑）。"""
@@ -81,6 +113,9 @@ def build_args(exe, expert=None, session_id=None, resume=False):
             # MCP 工具都经 DeferExecuteTool 调用；--allowedTools 对它无效（实测），要写进 settings 的
             # permissions.allow，按插件名限定，没列的插件仍然拒绝
             args += ['--settings', json.dumps({'permissions': {'allow': rules}})]
+    mcp_file = mcp_config_file(settings.get_list('WORKBUDDY_MCP_ALLOW'))
+    if mcp_file:
+        args += ['--mcp-config', mcp_file]
     model, effort = model_effort(expert)
     if model:
         args += ['--model', model]
