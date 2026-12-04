@@ -61,7 +61,17 @@ SLOTS = {
     'vision': ('MOONSHOT_BASE_URL', 'MOONSHOT_API_KEY', 'MOONSHOT_MODEL', '图片/表情识别（要选能看图的模型）'),
     'assistant': ('ASSISTANT_BASE_URL', 'ASSISTANT_API_KEY', 'ASSISTANT_MODEL', '辅助模型'),
     'online': ('ONLINE_BASE_URL', 'ONLINE_API_KEY', 'ONLINE_MODEL', '联网搜索'),
+    'embed': ('VL_EMBED_BASE_URL', 'VL_EMBED_API_KEY', 'VL_EMBED_MODEL',
+              '陪聊记忆（文本向量，选 embedding 模型，如 BAAI/bge-m3）'),
 }
+
+_EMBED_HINT = re.compile(r'(embed|bge|m3e|gte-|e5-|text2vec|jina-emb)', re.I)
+
+
+def is_embedding(model_id):
+    """模型名看起来是文本向量模型吗。"""
+    s = str(model_id or '')
+    return bool(_EMBED_HINT.search(s)) and 'rerank' not in s.lower()
 
 _VISION_HINT = re.compile(r'(vl\b|vl-|-vl|vision|4v|4\.1v|4\.5v|omni|gemini|gpt-4o|gpt-4\.1|gpt-5|qvq|'
                           r'kimi-latest|moonshot-v1-[0-9]+k-vision|doubao-seed|doubao-1[-.]5-vision|'
@@ -272,7 +282,12 @@ def refresh(provider, names):
 
 def public(providers):
     """给网页看的版本：Key 打码。"""
-    return [dict(p, api_key=mask_key(p['api_key']), has_key=bool(p['api_key'])) for p in clean(providers)]
+    out = []
+    for p in clean(providers):
+        q = dict(p, api_key=mask_key(p['api_key']), has_key=bool(p['api_key']))
+        q['models'] = [dict(m, embed=is_embedding(m['id'])) for m in p['models']]
+        out.append(q)
+    return out
 
 
 def slot_state(cfg, providers):

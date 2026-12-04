@@ -92,6 +92,11 @@ DEFAULTS = {
     'GROUP_AT_ENABLE': True,
     # 配置页「模型服务商」：服务商库（名字、地址、Key、模型列表），见 model_providers.py（v2026.12.4.7）
     'MODEL_PROVIDERS': [],
+    # 陪聊的检索式记忆（Virtual Life 记忆库，vl_memory/，v2026.12.4.10，默认关）和它用的文本向量模型
+    'VL_MEMORY_ENABLE': False,
+    'VL_EMBED_BASE_URL': '',
+    'VL_EMBED_API_KEY': '',
+    'VL_EMBED_MODEL': '',
     # @之后等几秒再处理（他可能接着补发图片或话），以及带给专家的群聊天往前看多少分钟
     'GROUP_AT_WAIT_SECONDS': 8,
     'GROUP_AT_CONTEXT_MINUTES': 30,

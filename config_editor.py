@@ -1182,6 +1182,24 @@ def test_model():
     if not model or model == 'other':
         return jsonify({'ok': False, 'error': '请先选择或填写模型名'})
     hint = _model_url_hint(base)
+    if data.get('embed') is True:           # 文本向量模型：调 /embeddings（陪聊记忆用）
+        url = base + '/embeddings'
+        t0 = time.time()
+        try:
+            resp = requests.post(url, json={'model': model, 'input': ['你好，测试一下']},
+                                 headers={'Authorization': f'Bearer {key}'} if key else {}, timeout=30)
+        except Exception as e:
+            return jsonify({'ok': False, 'url': url, 'error': f'连不上 {url}：{e}'})
+        secs = round(time.time() - t0, 1)
+        if resp.status_code != 200:
+            return jsonify({'ok': False, 'url': url, 'seconds': secs, 'error': _model_http_error(resp)
+                            + '\n这个模型可能不是文本向量（embedding）模型。'})
+        try:
+            dim = len(resp.json()['data'][0]['embedding'])
+        except Exception:
+            return jsonify({'ok': False, 'url': url, 'error': '返回格式不对：' + (resp.text or '')[:200]})
+        return jsonify({'ok': True, 'url': url, 'model': model, 'seconds': secs,
+                        'reply': f'文本向量 {dim} 维'})
     url = base + '/chat/completions'
     if vision:
         img = 'data:image/png;base64,' + base64.b64encode(_tiny_test_png()).decode()
@@ -1229,6 +1247,22 @@ def assistant_enable():
         update_config({'ASSISTANT_ENABLE': on})
     except Exception as e:
         app.logger.error(f"保存工作助理开关失败: {e}")
+        return jsonify({'error': str(e)}), 500
+    return jsonify({'enabled': on})
+
+
+@app.route('/vl_memory_enable', methods=['POST'])
+@login_required
+def vl_memory_enable():
+    """陪聊检索式记忆开关（v2026.12.4.10）。机器人每次回复都重新读，切换立即生效。"""
+    data = request.get_json(silent=True) or {}
+    on = bool(data.get('enabled'))
+    try:
+        if 'VL_MEMORY_ENABLE' not in parse_config():
+            validate_config()
+        update_config({'VL_MEMORY_ENABLE': on})
+    except Exception as e:
+        app.logger.error(f"保存检索式记忆开关失败: {e}")
         return jsonify({'error': str(e)}), 500
     return jsonify({'enabled': on})
 
@@ -4633,7 +4667,7 @@ try:
     from vl_memory_routes import register_memory_routes
     register_memory_routes(app)
 except Exception as _vl_err:
-    print(f"[VL] 记忆路由注册失败（不影响主功能）: {_vl_err}")
+    print(f"[陪聊记忆] 记忆库页面没加载上（不影响其它功能）: {_vl_err}")
 
 
 if __name__ == '__main__':
@@ -4725,6 +4759,3 @@ if __name__ == '__main__':
     # 开了合格的登录密码才对局域网开放；别的电脑的请求另有 _guard_remote_access 把关
     host = "0.0.0.0" if not lan_problem else "127.0.0.1"
     app.run(host=host, debug=False, port=PORT)
-    
-
-    print(f"[VL] 记忆路由注册失败（不影响主功能）: {_vl_err}")

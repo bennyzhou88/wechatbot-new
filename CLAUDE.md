@@ -192,6 +192,12 @@
 - `@app.before_request _guard_remote_access`：非本机（127.*/::1）的请求，密码不合格 403；合格则除 login/static 外都要 `session['logged_in']`（不少旧路由没有 login_required，如 /api/log、/bot_heartbeat，所以要统一把关）。本机照旧。登录用 `hmac.compare_digest`，同一 IP 连错 5 次锁 10 分钟（`_LOGIN_FAILS`，内存里）。改密码/关密码要重启配置页才换绑定，但 before_request 每次读 config，关了密码别的电脑立即 403。
 - 测试 `tests/test_lan_access.py`（config_editor 要在 fixture 里才导入，收集阶段导入会弄坏 pytest 的输出捕获）。⏳ 没在两台电脑之间实测（防火墙弹窗要点允许）。
 
+## 陪聊检索式记忆（合并 Virtual Life，2026-12-04 用户要求，v2026.12.4.10）
+- 原来 `vl_memory_bridge.py` 写死 `D:\.zcode\…\virtual-life`（另一位开发者 fanyuantaier 的电脑），所有电脑上都加载失败、静默退回原版记忆，启动打「[VL] 记忆路由注册失败」。用户给了源码 https://github.com/fanyuantaier/virtual-life（MIT），选「合并」、向量模型「从模型服务商里选」、开关「默认关着」。
+- 只取 `memory/forgetting.py`（原样）和 `memory/store.py`（改过）放进 `vl_memory/`（含 LICENSE，上游 16596b8）。store 改动：不 import 上游 config（会和我们的 config.py 撞名），`MemoryStore(db_path, embed=callable)`；去掉 reflect/NO_PROXY；BM25 词频 bug（//2 让单次出现记 0 分）；**排序改成相关度优先**（只给沾边的记忆排名、RRF k 60→5、重要度 0.5+…、被想起次数加成封顶 10 次）——上游公式下搜「悉尼」排第一的是重要度高的「女儿叫朵朵」；换向量模型维度不同时退回 n-gram。
+- `vl_memory_bridge.py`：`VL_MEMORY_ENABLE`（默认 False，`settings.get` 在机器人里是动态读，切换立即生效）关着时 `render_memories_block` 返回空、`remember` 不记（`force=True` 给记忆库页手工写入）；写记忆走后台线程队列；向量 `VL_EMBED_BASE_URL/API_KEY/MODEL` 调 `/embeddings`，失败 5 分钟内不再试；库在 `workspace/vl_memory/<名字>.db`（不同步）。bot.py 三处调用没改（写记忆还要原版「启用记忆记录功能」开着）。
+- 配置页：「核心记忆管理」顶上开关（`/vl_memory_enable`）+ 链接 `/vl_memory`；模型服务商 `SLOTS['embed']`，模型标「（向量）」（`is_embedding`，排除 rerank），`/test_model` 带 `embed: true` 调 /embeddings 回维度。开发机实测硅基流动 BAAI/bge-m3：「你什么时候去澳洲？」→「下周三要飞悉尼出差」等 4 问全对，每次 0.15~0.25 秒。⏳ 没在真实陪聊里跑过。
+
 ## 性能（2026-12-04 用户要求，v2026.12.4.1）
 - 实测 CodeBuddy 只回一个字也要 7～8 秒（偶尔 29 秒），是它自己的启动+模型，代码改不了。同事消息默认合并等 20 秒（配置页每人可改）。
 - `check_inactive_users` 以前在任何消息发送中（`is_sending_message`）都不分派；现在 `integration.takes_batch(who)` 为真（助理处理的角色）就不等，助理本来就在后台线程里处理，发送仍排队。

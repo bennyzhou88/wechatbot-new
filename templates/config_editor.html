@@ -5223,7 +5223,7 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
                             <thead><tr><th style="width:24%">用途</th><th style="width:22%">服务商</th><th>模型</th><th style="width:16%"></th></tr></thead>
                             <tbody id="mpSlots"></tbody>
                         </table>
-                        <small>模型后面标「👁」的能看图，「图片/表情识别」要选这种。名字是按 Cherry Studio 的标记或模型名猜的，拿不准就点「测试」。</small>
+                        <small>模型后面标「👁」的能看图，「图片/表情识别」要选这种；标「（向量）」的是文本向量模型，「陪聊记忆」要选这种。名字是按 Cherry Studio 的标记或模型名猜的，拿不准就点「测试」。</small>
                     </div>
                     <h3>服务商</h3>
                     <div class="form-group">
@@ -5254,12 +5254,14 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
                             return j;
                         } catch (e) { say('出错了：' + e.message, true); }
                     }
-                    function modelOptions(sel, p, current) {
+                    function modelOptions(sel, p, current, slot) {
                         sel.innerHTML = '';
                         if (!p) { sel.appendChild(new Option(current ? current + '（现在用的）' : '先选服务商', current || '')); return; }
                         const ids = (p ? p.models : []).map(m => m.id);
                         if (current && !ids.includes(current)) sel.appendChild(new Option(current + '（现在用的）', current));
-                        (p ? p.models : []).forEach(m => sel.appendChild(new Option(m.id + (m.vision ? '  👁' : ''), m.id)));
+                        const ms_ = (p ? p.models : []).slice();
+                        if (slot === 'embed') ms_.sort((a, b) => (b.embed ? 1 : 0) - (a.embed ? 1 : 0));   // 陪聊记忆：向量模型排前面
+                        ms_.forEach(m => sel.appendChild(new Option(m.id + (m.vision ? '  👁' : '') + (m.embed ? '  （向量）' : ''), m.id)));
                         sel.appendChild(new Option('手填模型名…', '__custom'));
                         if (current) sel.value = current;
                     }
@@ -5283,8 +5285,8 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
                             mi.type = 'text'; mi.placeholder = '模型名'; mi.style.display = 'none'; mi.style.marginTop = '4px';
                             ms.style.maxWidth = '100%';
                             const cur = () => provs.find(p => p.id === ps.value);
-                            modelOptions(ms, cur(), ps.value === s.provider ? s.model : '');
-                            ps.addEventListener('change', () => modelOptions(ms, cur(), ''));
+                            modelOptions(ms, cur(), ps.value === s.provider ? s.model : '', slot);
+                            ps.addEventListener('change', () => modelOptions(ms, cur(), '', slot));
                             ms.addEventListener('change', () => { mi.style.display = ms.value === '__custom' ? '' : 'none'; });
                             c3.append(ms, mi);
                             const model = () => ms.value === '__custom' ? mi.value.trim() : ms.value;
@@ -5297,7 +5299,7 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
                                 say('测试中…');
                                 try {
                                     const r = await fetch('/test_model', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-                                        body: JSON.stringify({ provider: ps.value, model: model(), vision: slot === 'vision' }) });
+                                        body: JSON.stringify({ provider: ps.value, model: model(), vision: slot === 'vision', embed: slot === 'embed' }) });
                                     const j = await r.json();
                                     if (j.ok) say(`能用：${j.model} 回了「${j.reply}」（${j.seconds} 秒）`);
                                     else say('不能用：' + j.error, true);
@@ -5817,6 +5819,34 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
 
                 <div id="section-core-memory" class="content-panel">
                     <h2>核心记忆管理</h2>
+                    <div class="form-group" style="border:1px solid var(--vl-border, #e5e7eb);border-radius:10px;padding:12px 14px;">
+                        <div class="switch-item">
+                            <label>检索式记忆（Virtual Life 记忆库）</label>
+                            <div class="switch"><label class="switch-label"><input type="checkbox" id="vlMemoryEnable" {% if config.VL_MEMORY_ENABLE %}checked{% endif %}><span class="slider round"></span></label></div>
+                        </div>
+                        <small>
+                            打开后，陪聊每次回复按对方这句话<b>搜出最相关的 5 条记忆</b>（代替原来整段塞最近的记忆），时间久的普通记忆会慢慢「记不太清」，重要的记得久。
+                            要同时打开下面的「启用记忆记录功能」才会记。切换<b>立即生效</b>，不用重启。<br>
+                            按意思搜要一个文本向量模型：在「模型服务商 → 用在哪里 → 陪聊记忆」里选（如硅基流动 BAAI/bge-m3）；不选也能用，只按字面搜。<br>
+                            <a href="/vl_memory" target="_blank">打开记忆库</a>：查看、搜索、手动写入（终身记得）、删除每个人的记忆。
+                        </small>
+                        <div id="vlMemoryStatus" class="duty-status" aria-live="polite"></div>
+                    </div>
+                    <script>
+                    (function () {
+                        const box = document.getElementById('vlMemoryEnable'), st = document.getElementById('vlMemoryStatus');
+                        if (!box) return;
+                        box.addEventListener('change', async () => {
+                            st.textContent = '保存中…'; st.classList.remove('error');
+                            try {
+                                const r = await fetch('/vl_memory_enable', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled: box.checked }) });
+                                const j = await r.json();
+                                if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
+                                st.textContent = j.enabled ? '已打开（立即生效）' : '已关闭，陪聊用原来的记忆方式';
+                            } catch (e) { box.checked = !box.checked; st.textContent = '保存失败：' + e.message; st.classList.add('error'); }
+                        });
+                    })();
+                    </script>
                     <div class="form-group">
                         <div class="switch-item">
                             <label>启用记忆记录功能</label>

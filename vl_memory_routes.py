@@ -14,7 +14,7 @@ from flask import jsonify, render_template, request, session
 
 import vl_memory_bridge as bridge
 
-_BRIDGE_DATA = Path(__file__).resolve().parent / "data" / "memory_bridge"
+_BRIDGE_DATA = bridge.data_dir()      # workspace/vl_memory（v2026.12.4.10 起；不在 Syncthing 同步范围里）
 
 
 def _login_guard(f):
@@ -97,7 +97,7 @@ def register_memory_routes(app):
         if not db_name or not text:
             return jsonify({"error": "参数缺失"}), 400
         user = db_name.replace(".db", "").replace("_", " ")
-        bridge.remember(user, text, kind="thought", importance=importance, key=3)
+        bridge.remember(user, text, kind="thought", importance=importance, key=3, force=True)
         return jsonify({"ok": True, "note": f"已写入 key3 终身记忆（重要度 {importance}）"})
 
     @app.route('/vl_memory/api/delete', methods=['POST'])
