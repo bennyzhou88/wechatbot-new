@@ -501,6 +501,9 @@ def wechat_people():
         q = (request.args.get('q') or '').strip()[:40]
         if q:
             out['contacts'] = WA.search_people(db, q)
+        gq = (request.args.get('gq') or '').strip()[:40]
+        if gq:
+            out['group_names'] = WA.search_groups(db, gq)
         if request.args.get('groups'):
             cfg = parse_config()
             prefixes = cfg.get('GROUP_REPLY_PREFIXES') or []
@@ -576,6 +579,8 @@ def _workbuddy_state(cfg):
             'effort': str(cfg.get('WORKBUDDY_EFFORT') or ''),
             'models': dict(per_models) if isinstance(per_models, dict) else {},
             'efforts': dict(per_efforts) if isinstance(per_efforts, dict) else {},
+            'employee_groups': [g for g in (cfg.get('EMPLOYEE_GROUP_LIST') or []) if isinstance(g, str)],
+            'employee_wait': _emp_wait(cfg.get('EMPLOYEE_GROUP_WAIT_SECONDS')),
             'model_options': _codebuddy_models(exe),
             'effort_options': list(_WB_EFFORTS),
             'default': cfg.get('WORKBUDDY_DEFAULT_EXPERT') or '',
@@ -587,6 +592,14 @@ def _workbuddy_state(cfg):
 
 
 _WB_EFFORTS = ('minimal', 'low', 'medium', 'high', 'xhigh', 'max')
+
+
+def _emp_wait(v):
+    """员工群停下多少秒交给专家：10～600。"""
+    try:
+        return max(10, min(600, int(round(float(v)))))
+    except (TypeError, ValueError):
+        return 60
 _wb_models_cache = {}
 
 
@@ -659,6 +672,10 @@ def workbuddy_experts():
             dflt = values.get('COLLEAGUE_MERGE_WAIT_SECONDS', _wait_num(cfg.get('COLLEAGUE_MERGE_WAIT_SECONDS'), 20))
             values['WORK_COLLEAGUE_WAIT'] = {n: _wait_num(s, dflt) for n, s in data['waits'].items()
                                              if n in names and _wait_num(s, dflt) != dflt}
+        if 'employee_groups' in data:
+            values['EMPLOYEE_GROUP_LIST'] = _clean_duty_options(data.get('employee_groups', []))
+        if 'employee_wait' in data:
+            values['EMPLOYEE_GROUP_WAIT_SECONDS'] = _emp_wait(data.get('employee_wait'))
         # 模型 / 思考深度：通用一组 + 每个专家单独一组（空 = 跟通用）
         model_ok = lambda v: bool(re.fullmatch(r'[\w.\-:/]{1,80}', v))  # noqa: E731
         if 'model' in data:

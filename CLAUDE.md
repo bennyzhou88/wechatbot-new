@@ -169,6 +169,12 @@
 - `ScheduleDesk` 的 owner 可以是「群名\x1f人名」（`schedule.group_owner`/`split_owner`），`_say` 发回群并 @；任务 `at: False` 表示提醒大家。`ColleagueDesk.handle(who, msgs, reply=, speaker=, context=, files=)`：reply 是 `group_at.GroupReply`（第一句 @人）。
 - 监听名单里、又不是客户群的群（原版陪聊群）跳过，避免和原来的群聊回复重复。开发机真实数据只读验证：能读出 atuserlist、上下文和图片能存成文件（没下载原图时是缩略图）。⏳ 未在真实微信上测（回复真 @、提醒发群）。
 
+## 员工群 + 自动点原图（2026-12-04 用户要求，v2026.12.4.4）
+- 用户选：员工群「每条消息、图片、文件都存进公司资料；每隔一会儿把新消息交给专家，需要才回，没必要不出声」；点原图「只在交给专家时点」。
+- `EMPLOYEE_GROUP_LIST`（配置页 WorkBuddy 专家页「员工群」，`/workbuddy_experts` POST `employee_groups` / `employee_wait`；群名提示走 `/wechat_people?gq=` → `wechat_accounts.search_groups`）。`GroupAtDesk._check`：员工群每条（含自己发的）`_archive` 写 `colleagues/全公司/员工群资料/<群>/YYYY-MM-DD.md`，图片/文件 `download`（不点界面）存到 `附件/`；不 @ 的进 `_batches`，`flush_due`（每次扫描）在停下 `EMPLOYEE_GROUP_WAIT_SECONDS`（60）秒或攒满 `EMPLOYEE_GROUP_MAX_WAIT_MINUTES`（5）分钟时交给 `ColleagueDesk.handle(SHARED, ..., passive=True)`；员工群里人人都能 @（不查自己人名单），员工群不受 skip_group（陪聊群）限制。
+- `ColleagueDesk` passive：不认口令、不回「稍等」、出错不说，提示词加 `colleague._PASSIVE`，专家答「不回复」（`is_silent`）就不发；专家结果里 `群资料`/`员工群资料` 下的文件（`_is_material`）不当成品发出去。
+- 点原图：`wxbot.WeChat.FetchImageOriginal`（先 `download_image(tier='full', shard=)`，没有才在 `ui_operation` 里 `download_image_original(chat_name=群名, shard=)`），`integration._fetch_original` 外面再套发送锁。`GroupAtDesk._media_path` 只在要交给专家（@ 的上下文、员工群一批）且拿到的是 `_thumb` 时点，每次最多 `GROUP_AT_ORIGINAL_MAX`（5）张，最新的优先。⏳ 点原图、员工群旁听都没实机测。
+
 ## 性能（2026-12-04 用户要求，v2026.12.4.1）
 - 实测 CodeBuddy 只回一个字也要 7～8 秒（偶尔 29 秒），是它自己的启动+模型，代码改不了。同事消息默认合并等 20 秒（配置页每人可改）。
 - `check_inactive_users` 以前在任何消息发送中（`is_sending_message`）都不分派；现在 `integration.takes_batch(who)` 为真（助理处理的角色）就不等，助理本来就在后台线程里处理，发送仍排队。

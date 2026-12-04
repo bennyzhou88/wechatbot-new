@@ -95,6 +95,13 @@ DEFAULTS = {
     'GROUP_AT_CONTEXT_MINUTES': 30,
     # 带给专家的图片/文件最多几个（最新的优先）
     'GROUP_AT_MAX_MEDIA': 9,
+    # 交给专家的图片本机只有缩略图时，点开原图（会动微信界面），每次最多点几张；0 = 不点
+    'GROUP_AT_ORIGINAL_MAX': 5,
+    # 员工群（内部讨论/学习群）：每条消息都存进公司资料；不 @ 的消息攒一批交给专家，需要才回（v2026.12.4.4）
+    'EMPLOYEE_GROUP_LIST': [],
+    # 群里停下多少秒没人说话就把这批交给专家；最多攒多少分钟
+    'EMPLOYEE_GROUP_WAIT_SECONDS': 60,
+    'EMPLOYEE_GROUP_MAX_WAIT_MINUTES': 5,
 
     # ---- 这套程序管哪个微信号（电脑上开多个个人微信时必填）----
     # 填微信昵称、wxid 或账号目录名都行；只开一个微信时可以留空。配置页「微信账号」里可以直接选

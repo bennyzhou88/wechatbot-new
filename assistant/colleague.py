@@ -37,6 +37,22 @@ _TONE = ('（说明：这是同事{who}在微信上发来的，你的答复会�
          '不要用 Markdown 表格、# 标题、加粗符号；做好的表格或文件直接保存成文件，会自动发给对方，文字里简单说一句做好了就行。）')
 
 
+MATERIAL_DIRS = ('群资料', '员工群资料')
+_PASSIVE = ('（你在这个员工群里旁听，上面是群里的新消息。只有当有人在问问题、需要帮忙、'
+            '或者有你能做的事时才回复，回复会直接发到群里；只是闲聊、打招呼、附和、通知、发资料就不要出声，'
+            '这时只输出「不回复」三个字，别的什么都不要写。群里发的资料都会存进「员工群资料」，以后用得上。）')
+
+
+def is_silent(text):
+    t = re.sub(r'[\s。.!！「」"“”]', '', text or '')
+    return not t or t in ('不回复', '无需回复', '不需要回复')
+
+
+def _is_material(path):
+    parts = os.path.normpath(path).split(os.sep)
+    return any(d in parts for d in MATERIAL_DIRS)
+
+
 def is_colleague(who):
     return bool(who) and who in settings.get_list('WORK_COLLEAGUE_LIST')
 
@@ -136,22 +152,26 @@ class ColleagueDesk:
             return False
 
     # ------------------------------------------------------------ 处理
-    def handle(self, who, messages, reply=None, speaker=None, context='', files=()):
+    def handle(self, who, messages, reply=None, speaker=None, context='', files=(), passive=False):
         """who：记对话的人（群里@机器人时是全公司共用的 SHARED）。
         reply(text) / reply_file(path)：回话发到哪里，不传就私聊回给 who（群里传发回群并@人的）。
-        speaker：真正说话的人（写进口气说明）；context / files：群里最近的聊天和图片文件，给专家参考。"""
+        speaker：真正说话的人（写进口气说明）；context / files：群里最近的聊天和图片文件，给专家参考。
+        passive：员工群旁听——不认「换个话题」「专家列表」这类口令、不回「稍等」，
+        专家答「不回复」就什么都不发（2026-12-04 用户要求：有人问问题、有事要做才回）。"""
         with self._lock:
             lock = self._who_locks.setdefault(who, threading.Lock())
         with lock:                       # 同一位同事的任务按顺序做
-            self._handle(who, messages, reply, speaker or who, context, list(files or ()))
+            self._handle(who, messages, reply, speaker or who, context, list(files or ()), passive)
 
-    def _handle(self, who, messages, reply=None, speaker=None, context='', extra_files=()):
+    def _handle(self, who, messages, reply=None, speaker=None, context='', extra_files=(), passive=False):
         out = reply or _PrivateReply(self.m, who)
         speaker = speaker or who
         # bot.py 会在每条消息前加「[2026-12-03 Thursday 22:52:26] 」，不去掉的话点名专家认不出来
         msgs = [strip_timestamp(m or '').strip() for m in messages]
         text = '\n'.join(m for m in msgs if m).strip()
         p = self._person(who)
+        if passive:
+            return self._run(who, p, text, out, speaker, context, extra_files, passive=True)
         if text in _LIST_WORDS:
             out.text(self._list_text(who))
             return
@@ -185,6 +205,14 @@ class ColleagueDesk:
             if expert:
                 out.text(f'好的，接下来的事交给{name}，请说具体要做什么。')
             return
+        return self._run(who, p, rest, out, speaker, context, extra_files, expert=expert)
+
+    def _run(self, who, p, rest, out, speaker, context, extra_files, expert=None, passive=False):
+        if expert is None:
+            expert = self._current_expert(who)
+        key = expert['agent'] if expert else '_default'
+        name = expert['name'] if expert else 'WorkBuddy'
+        files = [] if passive else [f for f in p.get('pending_files', []) if os.path.exists(f)]
         sid = p['sessions'].get(key)
         resume = bool(sid)
         if not sid:
@@ -196,6 +224,8 @@ class ColleagueDesk:
         if context:
             prompt += '\n\n' + context
         prompt += '\n\n' + _TONE.format(who=speaker)
+        if passive:
+            prompt += '\n\n' + _PASSIVE
 
         # 15 秒内做完就直接回结果；做得久（或要排队）才先回一句「稍等」（2026-12-03 用户要求，不提 WorkBuddy/专家）
         acked = threading.Event()
@@ -210,7 +240,10 @@ class ColleagueDesk:
 
         timer = threading.Timer(max(0.0, float(settings.get('COLLEAGUE_ACK_DELAY_SECONDS') or 0)), ack)
         timer.daemon = True
-        timer.start()
+        if passive:
+            acked.set()                  # 旁听不回「稍等」
+        else:
+            timer.start()
         log.info('[助理] 同事 %s 的任务交给 %s：%s', who, name, prompt[:60])
         try:
             res = workbuddy.run_task(prompt, self.work_dir(who), on_queued=lambda ahead: ack(),
@@ -218,7 +251,8 @@ class ColleagueDesk:
                                      session_id=sid, resume=resume)
         except workbuddy.WorkBuddyError as e:
             log.warning('[助理] 同事 %s 的任务没做成：%s', who, e)
-            out.text(f'这个没弄好，麻烦再发一次试试（{e}）')
+            if not passive:
+                out.text(f'这个没弄好，麻烦再发一次试试（{e}）')
             return
         finally:
             timer.cancel()
@@ -228,10 +262,14 @@ class ColleagueDesk:
             p['pending_files'] = []
             self._save()
         reply = (res.get('text') or '').strip()
+        if passive and is_silent(reply):
+            log.info('[助理] %s：专家看过新消息，不用回', speaker)
+            return
         for i in range(0, len(reply), _MAX_CHUNK):
             out.text(reply[i:i + _MAX_CHUNK])
         for f in res.get('files') or []:
-            if f in files or f in extra_files:
+            # 群聊天的存档（群资料、员工群资料）是机器人自己放的，不是专家做的成品
+            if f in files or f in extra_files or _is_material(f):
                 continue
             out.file(f)
 

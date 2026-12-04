@@ -1671,6 +1671,33 @@ class WeChat(_BaseWeChat):
             log.warning("取消息附件失败 (%s #%s %s): %s", who, lid, kind, e)
         return None
 
+    def FetchImageOriginal(self, who, item, save_dir=None, chat_name=None, timeout=30.0):
+        """图片要给专家看：本机只有缩略图时，驱动界面点开这张图把原图下下来（会动微信界面，
+        调用方要拿着发送锁）。本机已有正常大图就直接给，不碰界面。拿不到返回 None。"""
+        if item.get("kind") != "image":
+            return None
+        uname = self._as_session_username(who)
+        lid = item.get("local_id")
+        m = item.get("_msg")
+        shard = (getattr(m, "_row", None) or {}).get("shard") if m is not None else None
+        if not uname or lid is None:
+            return None
+        try:
+            p = self._media.download_image(uname, lid, save_dir, tier="full", shard=shard)
+            if p:
+                return p
+        except Exception as e:
+            log.debug("读本机大图失败 (%s #%s): %s", who, lid, e)
+        try:
+            from drivers.base import ui_operation
+            with ui_operation("点开原图"):
+                return self._media.download_image_original(
+                    uname, lid, save_dir, chat_name=chat_name or who, shard=shard,
+                    timeout=timeout)
+        except Exception as e:
+            log.warning("点开原图失败 (%s #%s): %s", chat_name or who, lid, e)
+            return None
+
     def GetHistoryText(self, who, limit=30, max_chars=4000):
         """读某个会话最近的聊天记录并转成文本（纯读库，不驱动界面）。
 

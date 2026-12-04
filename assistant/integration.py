@@ -272,9 +272,21 @@ def _make_group_at(wx, db):
         _S.m, _S.colleagues, _S.schedules,
         recent=lambda u, since, limit: wx.GetRecentItems(u, since_ts=since, limit=limit),
         download=lambda u, item, d: wx.DownloadItemMedia(u, item, save_dir=d),
+        fetch_original=_fetch_original(wx),
         self_wxid=wxid, self_names=names,
         # 监听名单里、又不是客户群的群：归原来的陪聊逻辑管（它自己会回 @），这里不插手
         skip_group=lambda name: name in _S.user_names and not group_matches(name))
+
+
+def _fetch_original(wx):
+    """点开原图要动微信界面：和发消息互斥（拿发送锁），FetchImageOriginal 里再拿界面锁。"""
+    if not hasattr(wx, 'FetchImageOriginal'):
+        return None
+
+    def fetch(u, item, d, group):
+        with _S.m.guard():
+            return wx.FetchImageOriginal(u, item, save_dir=d, chat_name=group)
+    return fetch
 
 
 def _group_name_of(db):

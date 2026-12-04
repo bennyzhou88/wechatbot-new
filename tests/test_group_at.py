@@ -67,7 +67,7 @@ class FakeColleagues:
     def work_dir(self, who):
         return os.path.join(self.root, who)
 
-    def handle(self, who, messages, reply=None, speaker=None, context='', files=()):
+    def handle(self, who, messages, reply=None, speaker=None, context='', files=(), passive=False):
         self.calls.append((who, messages, speaker, context, list(files)))
         reply.text('好的，学会了')
         reply.text('第二句')
@@ -179,3 +179,83 @@ def test_confirm_without_at(tmp_path):
     store['items'].append(item(6, 'benny', '确认', t=11))
     desk.scan(rows(11), lambda u: GN)
     assert '定好了' in m.sent[-1][1] and len(sched.tasks()) == 1
+
+class Clock:
+    def __init__(self, t):
+        self.t = t
+
+    def __call__(self):
+        return self.t
+
+
+def _emp_desk(tmp_path, monkeypatch=None):
+    settings.configure(overrides={
+        'ASSISTANT_ENABLE': True, 'GROUP_AT_ENABLE': True, 'GROUP_AT_WAIT_SECONDS': 0,
+        'WORK_COLLEAGUE_LIST': [], 'GROUP_STAFF_LIST': [], 'LEADER_LIST': [], 'DUTY_COLLEAGUE_OPTIONS': [],
+        'CUSTOMER_FORWARD_TARGET': '', 'EMPLOYEE_GROUP_LIST': [GN], 'EMPLOYEE_GROUP_WAIT_SECONDS': 60,
+        'EMPLOYEE_GROUP_MAX_WAIT_MINUTES': 5, 'GROUP_AT_ORIGINAL_MAX': 1,
+        'ASSISTANT_WORK_DIR': str(tmp_path / 'ws')})
+    clock = Clock(1000.0)
+    m = Msgr()
+    col = FakeColleagues(str(tmp_path / 'col'))
+    store = {'items': []}
+    clicked = []
+
+    def recent(u, since, limit):
+        return [x for x in store['items'] if x['time'] > since]
+
+    def download(u, x, d):                      # 本机只有缩略图
+        p = os.path.join(d, f"{x['local_id']}_thumb.jpg")
+        open(p, 'wb').write(b't')
+        return p
+
+    def fetch(u, x, d, g):
+        clicked.append(x['local_id'])
+        p = os.path.join(d, f"{x['local_id']}.jpg")
+        open(p, 'wb').write(b'big')
+        return p
+    desk = GroupAtDesk(m, col, None, recent, download, ME, clock=clock, sleeper=lambda s: None,
+                       spawn=lambda fn: fn(), fetch_original=fetch)
+    return desk, m, col, store, clock, clicked
+
+
+def test_employee_group_archives_and_batches(tmp_path):
+    desk, m, col, store, clock, clicked = _emp_desk(tmp_path)
+    names = lambda u: GN  # noqa: E731
+    desk.scan(rows(1), names)
+    store['items'] += [item(1, '路人甲', '这个价格表大家看下', t=10),
+                       item(2, '路人甲', '[图片]', kind='image', t=11),
+                       item(3, '路人乙', '[图片]', kind='image', t=12)]
+    desk.scan(rows(12), names)
+    arch = os.path.join(col.work_dir(SHARED), '员工群资料', GN)
+    day = [f for f in os.listdir(arch) if f.endswith('.md')]
+    text = open(os.path.join(arch, day[0]), encoding='utf-8').read()
+    assert '路人甲：这个价格表大家看下' in text and '已存成文件' in text
+    assert col.calls == [] and clicked == []          # 还没停够 60 秒；存档不点界面
+    clock.t += 61
+    desk.scan(rows(12), names)
+    assert len(col.calls) == 1
+    who, msgs, speaker, ctx, files = col.calls[0]
+    assert who == SHARED and '这个价格表大家看下' in msgs[0] and GN in speaker
+    assert clicked == [3]                              # 只有 1 个名额，给最新那张
+    assert any(f.endswith('3.jpg') for f in files)
+    assert m.sent[0] == (GN, '好的，学会了', None)     # 员工群旁听：回的话不 @ 人
+    store['items'].append(item(4, '路人丙', '@小秘 帮我查下', [ME], t=20))   # 员工群里人人都能 @
+    desk.scan(rows(20), names)
+    assert len(col.calls) == 2 and col.calls[1][1] == ['帮我查下']
+
+
+def test_passive_colleague_silent(tmp_path, monkeypatch):
+    """旁听：专家说「不回复」就什么都不发，也不回「稍等」、不认口令。"""
+    from assistant import colleague, workbuddy
+    settings.configure(overrides={'ASSISTANT_WORK_DIR': str(tmp_path / 'ws'), 'WORKBUDDY_ENABLE': True,
+                                  'COLLEAGUE_ACK_DELAY_SECONDS': 0})
+    answers = ['不回复。', '这个我来，报价 120']
+    monkeypatch.setattr(workbuddy, 'run_task', lambda prompt, d, **kw: {'text': answers.pop(0), 'files': [], 'expert': ''})
+    m = Msgr()
+    desk = colleague.ColleagueDesk(m, state_path=str(tmp_path / 'st.json'))
+    from assistant.group_at import GroupReply
+    desk.handle(SHARED, ['换个话题'], reply=GroupReply(m, GN, None), passive=True)
+    assert m.sent == []
+    desk.handle(SHARED, ['谁能报个价'], reply=GroupReply(m, GN, None), passive=True)
+    assert m.sent == [(GN, '这个我来，报价 120', None)]

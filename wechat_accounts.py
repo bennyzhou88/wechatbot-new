@@ -267,6 +267,21 @@ def search_people(db, keyword, limit=30):
     return out
 
 
+def search_groups(db, keyword, limit=30):
+    """按名字搜群（名字里含这几个字，不分大小写）。返回 [{name}]。"""
+    keyword = str(keyword or '').strip().lower()
+    if not keyword:
+        return []
+    out = []
+    for g in db.get_groups() or []:
+        name = str(g.get('name') or '')
+        if name and keyword in name.lower():
+            out.append({'name': name, 'nick': '', 'wecom': False})
+            if len(out) >= limit:
+                break
+    return out
+
+
 def prefix_group_members(db, prefixes, self_wxid=''):
     """群名以这些前缀开头的群，以及群里的成员（不含自己）。
 

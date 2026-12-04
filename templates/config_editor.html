@@ -2326,7 +2326,7 @@ a:hover { color: #06ad56 !important; }
             })();
 
             // ---------------- 输入框边打字边从微信联系人里提示（读这套程序管的那个号） ----------------
-            function attachWechatSuggest(input, datalist, onError) {
+            function attachWechatSuggest(input, datalist, onError, groups) {
                 if (!input || !datalist) return;
                 let timer = null, lastQ = '';
                 input.addEventListener('input', () => {
@@ -2336,11 +2336,11 @@ a:hover { color: #06ad56 !important; }
                     timer = setTimeout(async () => {
                         lastQ = q;
                         try {
-                            const res = await fetch('/wechat_people?q=' + encodeURIComponent(q));
+                            const res = await fetch('/wechat_people?' + (groups ? 'gq=' : 'q=') + encodeURIComponent(q));
                             const data = await res.json().catch(() => ({}));
                             if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
                             datalist.innerHTML = '';
-                            (data.contacts || []).forEach(c => {
+                            (data.contacts || data.group_names || []).forEach(c => {
                                 const opt = document.createElement('option');
                                 opt.value = c.name;
                                 const extra = [];
@@ -2429,6 +2429,51 @@ a:hover { color: #06ad56 !important; }
                     status.classList.toggle('error', !!isError);
                 }
 
+                // 员工群名单
+                const empList = document.getElementById('wbEmpList');
+                const empInput = document.getElementById('wbEmpNew');
+                const empWait = document.getElementById('wbEmpWait');
+                attachWechatSuggest(empInput, document.getElementById('wbEmpSuggest'), (t, e) => say(t, e), true);
+                function renderEmp() {
+                    empList.innerHTML = '';
+                    const names = st.employee_groups || [];
+                    empWait.value = st.employee_wait || 60;
+                    if (!names.length) {
+                        const d = document.createElement('div');
+                        d.className = 'group-chip-empty';
+                        d.textContent = '还没有员工群，在下面添加';
+                        empList.appendChild(d);
+                    }
+                    names.forEach(n => {
+                        const row = document.createElement('div');
+                        row.className = 'group-chip';
+                        const span = document.createElement('span');
+                        span.textContent = n;
+                        span.style.flex = '1';
+                        const del = document.createElement('button');
+                        del.type = 'button';
+                        del.className = 'duty-btn-secondary';
+                        del.textContent = '删除';
+                        del.addEventListener('click', () => { st.employee_groups = names.filter(x => x !== n); save(); });
+                        row.append(span, del);
+                        empList.appendChild(row);
+                    });
+                }
+                document.getElementById('wbEmpAdd').addEventListener('click', () => {
+                    const n = empInput.value.trim();
+                    if (!n) return;
+                    if (!loaded) { say('请先等专家列表读完', true); return; }
+                    st.employee_groups = st.employee_groups || [];
+                    if (!st.employee_groups.includes(n)) st.employee_groups.push(n);
+                    empInput.value = '';
+                    save();
+                });
+                empWait.addEventListener('change', () => {
+                    if (!loaded) return;
+                    st.employee_wait = Math.max(10, Math.min(600, parseInt(empWait.value, 10) || 60));
+                    save();
+                });
+
                 const waitDefault = document.getElementById('wbWaitDefault');
                 waitDefault.addEventListener('change', () => {
                     if (!loaded) return;
@@ -2486,6 +2531,7 @@ a:hover { color: #06ad56 !important; }
                         : '这台电脑上找不到 codebuddy 命令（需要先安装并登录）';
                     exeBox.classList.toggle('error', !st.codebuddy);
                     renderColleagues();
+                    renderEmp();
                     list.innerHTML = '';
                     if (!st.experts.length) {
                         const d = document.createElement('div');
@@ -2576,7 +2622,9 @@ a:hover { color: #06ad56 !important; }
                                                    colleagues: st.colleagues || [],
                                                    wait_default: st.wait_default || 20, waits: st.waits || {},
                                                    model: st.model || '', effort: st.effort || '',
-                                                   models: st.models || {}, efforts: st.efforts || {} })
+                                                   models: st.models || {}, efforts: st.efforts || {},
+                                                   employee_groups: st.employee_groups || [],
+                                                   employee_wait: st.employee_wait || 60 })
                         });
                         const data = await res.json();
                         if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
@@ -5026,6 +5074,26 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
                         <small>
                             名单里的人<b>私聊这个微信</b>说的话，会直接交给 WorkBuddy 专家去做，做完把答复和文件发回给他（需要先打开上面的开关）。<br>
                             名字要和机器人看到的一致：<b>你给他设了备注就是备注名</b>。
+                        </small>
+                    </div>
+
+                    <h3>员工群（内部讨论、学习的群）</h3>
+                    <div class="form-group">
+                        <div id="wbEmpList" class="group-chip-list"></div>
+                        <div class="duty-row">
+                            <input type="text" id="wbEmpNew" list="wbEmpSuggest" placeholder="输入群名里的几个字，会从微信里提示" maxlength="80" autocomplete="off">
+                            <datalist id="wbEmpSuggest"></datalist>
+                            <button type="button" id="wbEmpAdd">添加员工群</button>
+                        </div>
+                        <div class="duty-row" style="margin-top:8px;align-items:center;gap:6px">
+                            <span>群里停下</span>
+                            <input type="number" id="wbEmpWait" min="10" max="600" step="1" style="width:72px">
+                            <span>秒没人说话，就把这批新消息交给专家看</span>
+                        </div>
+                        <small>
+                            员工群里<b>每条消息、图片、文件都存进公司资料</b>（专家随时能查）。新消息攒一批交给专家（默认专家）旁听：
+                            有人问问题、有事要做它就在群里回，闲聊、通知、发资料就不出声。群里<b>人人都算自己人</b>，@它会马上处理。<br>
+                            不要把员工群同时加到「聊天用户」名单里，否则原来的陪聊也会回。每批都要调一次专家，会用掉 WorkBuddy 额度。
                         </small>
                     </div>
 
