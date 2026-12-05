@@ -2138,7 +2138,7 @@ a:hover { color: #06ad56 !important; }
                     alert('✅ 模型能用（' + model + '，用时 ' + data.seconds + ' 秒）\n'
                           + (data.vision ? '问它测试图片是什么颜色（应该是红色），它回答：' : '它回复：')
                           + data.reply
-                          + '\n\n测试用的是页面上现填的内容，还没保存。确认没问题后停止机器人、保存配置，再启动。');
+                          + '\n\n测试用的是页面上现填的内容，还没保存。确认没问题后点「保存配置」（机器人运行中会问要不要重启）。');
                 } catch (err) {
                     alert('测试失败：' + err);
                 } finally {
@@ -3228,7 +3228,34 @@ a:hover { color: #06ad56 !important; }
                 render();
             })();
 
-            async function saveConfig() {
+            // 机器人运行中也能保存：保存完问要不要重启机器人让设置生效（工作助理那些设置不用重启）
+            async function botRunning() {
+                try {
+                    const r = await fetch('/bot_status?_=' + Date.now());
+                    return (await r.json()).status !== 'stopped';
+                } catch (e) { return false; }
+            }
+
+            async function saveConfig(askRestart = false) {
+                const running = askRestart ? await botRunning() : false;
+                const ok = await saveConfigOnly();
+                if (!ok || !running) return ok;
+                if (!confirm('配置已保存。\n\n机器人正在运行：模型、用户列表等设置要重启机器人才生效（工作助理、群消息回复这些不用重启）。\n\n现在重启机器人吗？（大约 10 秒，期间不收发消息）')) {
+                    showAlert('配置已保存，部分设置等下次重启机器人生效', true);
+                    return ok;
+                }
+                showAlert('正在重启机器人…', true);
+                try {
+                    const r = await fetch('/restart_bot', { method: 'POST' });
+                    showAlert(r.ok ? '配置已保存，机器人已重启' : '配置已保存，但重启机器人失败，请手动停止再启动', r.ok);
+                } catch (e) {
+                    showAlert('配置已保存，但重启机器人失败，请手动停止再启动', false);
+                }
+                checkBotStatus(false);
+                return ok;
+            }
+
+            async function saveConfigOnly() {
                 const form = document.getElementById('configForm');
                 if (!form) {
                     console.error("Form #configForm not found for saving config.");
@@ -3248,7 +3275,7 @@ a:hover { color: #06ad56 !important; }
                         return true;
                     } else {
                         const errorData = await response.json().catch(() => ({ detail: "未知错误" }));
-                        showAlert(`配置保存失败: ${errorData.detail || '请先停止运行程序！'}`, false);
+                        showAlert(`配置保存失败: ${errorData.error || errorData.detail || '未知错误'}`, false);
                         return false;
                     }
                 } catch (error) {
@@ -3268,7 +3295,7 @@ a:hover { color: #06ad56 !important; }
             if(saveConfigButton) {
                 saveConfigButton.addEventListener('click', async function(e) {
                     e.preventDefault();
-                    await saveConfig();
+                    await saveConfig(true);
                 });
             }
             

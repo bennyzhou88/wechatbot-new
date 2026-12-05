@@ -441,6 +441,15 @@ def stop_bot():
         # 最终状态由 stop_bot_process 设置 current_bot_pid 和 last_heartbeat_time
         return {'status': 'stopped'}, 200
     
+@app.route('/restart_bot', methods=['POST'])
+@login_required
+def restart_bot():
+    """保存配置后重启机器人让设置生效：停掉 → 等它放开微信账号锁 → 再启动。"""
+    stop_bot()
+    time.sleep(2)
+    return start_bot()
+
+
 @app.route('/bot_status')
 def bot_status():
     global bot_process, last_heartbeat_time, current_bot_pid
@@ -1397,9 +1406,8 @@ def vl_memory_enable():
 @app.route('/submit_config', methods=['POST'])
 @login_required
 def submit_config():
-    global bot_process
-    if bot_process and bot_process.poll() is None:
-        return jsonify({'error': '程序正在运行，请先停止再保存配置'}), 400
+    # 以前机器人运行中不让保存（用户嫌每次都要先停）。现在运行中也能保存：工作助理那些设置（settings.get）
+    # 立即生效，其它设置页面上会问要不要重启机器人（/restart_bot）。
     try:
         if not request.form:
             return jsonify({'error': '空的表单提交'}), 400
