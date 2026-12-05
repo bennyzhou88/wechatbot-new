@@ -130,16 +130,42 @@ def make_ack_writer(llm_factory):
         except Exception:
             pass
         parts = []
+        context_lines = list(context_lines or [])
+        while context_lines and context_lines[0].startswith('【这个群的客户档案'):
+            parts.append(context_lines.pop(0).strip())          # 客户群记忆的档案单独一段
         if context_lines:
             parts.append('前面的对话（时间顺序）：\n' + '\n'.join(context_lines))
         parts.append('客户刚发来的消息：\n' + '\n'.join(new_texts))
-        parts.append('请写出这次发给客户的那一句话。')
+        parts.append('请写出这次发给客户的那一句话。' + no_think_suffix(model))
         resp = client.chat.completions.create(
             model=model, temperature=0.8, max_tokens=200,
             messages=[{'role': 'system', 'content': load_ack_prompt()},
                       {'role': 'user', 'content': '\n\n'.join(parts)}])
         return resp.choices[0].message.content or ''
     return write
+
+
+def no_think_suffix(model):
+    """Qwen3 默认先「思考」一大段再答，客服应答只等 6 秒、整理档案也慢：消息末尾加 /no_think 关掉。
+    只对名字里有 qwen3 的模型加（别的模型不认这个写法）。"""
+    return '\n/no_think' if 'qwen3' in str(model or '').lower() else ''
+
+
+def make_summarizer(llm_factory):
+    """客户群档案整理用：summarize(system, user) -> 文字。用 Chat 模型，等得久一些。"""
+    def summarize(system, user):
+        client, model = llm_factory()
+        try:
+            client = client.with_options(
+                timeout=max(30.0, settings.get_float('GROUP_MEMORY_AI_TIMEOUT_SECONDS')), max_retries=1)
+        except Exception:
+            pass
+        resp = client.chat.completions.create(
+            model=model, temperature=0.2, max_tokens=3000,
+            messages=[{'role': 'system', 'content': system},
+                      {'role': 'user', 'content': user + no_think_suffix(model)}])
+        return resp.choices[0].message.content or ''
+    return summarize
 
 
 class _State:
@@ -164,6 +190,7 @@ class _State:
         self.group_listen_fail = {}  # 群名 -> 上次监听失败的时间
         self.wecom = None            # 企业微信桥接（WECOM_ENABLE 打开后才有）
         self.group_at = None         # 任何群里自己人 @机器人（group_at.GroupAtDesk）
+        self.memory = None           # 客户群记忆（group_memory.GroupMemory）
         self._agent = None
         self._agent_lock = threading.Lock()
         self.watcher = None
@@ -236,11 +263,14 @@ def setup(wx, get_config, user_names, add_listen, sending_guard, llm_factory):
             log.warning('[助理] 拿不到微信数据库，新客户自动发现不可用')
         else:
             _S.group_at = _make_group_at(wx, db)
+            _S.memory = _make_group_memory(wx)
 
             def on_scan(rows):
                 listen_customer_groups(rows, db.get_nickname)
                 if _S.group_at is not None and enabled():
                     _S.group_at.scan(rows, _group_name_of(db))   # 任何群里自己人 @机器人
+                if _S.memory is not None and enabled():
+                    _S.memory.scan(rows, _group_name_of(db))     # 客户群记忆
             _S.watcher = SessionWatcher(
                 list_sessions=lambda: db.get_sessions(limit=200),
                 nickname_of=db.get_nickname,
@@ -253,6 +283,25 @@ def setup(wx, get_config, user_names, add_listen, sending_guard, llm_factory):
     if not WECOM_SEALED:
         threading.Thread(target=_watch_wecom_switch, name='wecom-switch', daemon=True).start()
     return _S
+
+
+def _make_group_memory(wx):
+    """客户群记忆：存聊天、整理档案（开关 GROUP_MEMORY_ENABLE，运行中打开也会接上）。"""
+    from .group_memory import GroupMemory
+    try:
+        mem = GroupMemory(
+            recent=lambda u, since, limit: wx.GetRecentItems(u, since_ts=since, limit=limit),
+            summarize=make_summarizer(_S.llm_factory),
+            is_bot_text=_S.desk._is_bot_text)
+    except Exception as e:
+        log.warning('[助理] 客户群记忆启动失败：%s', e)
+        return None
+    mem.start()
+    _S.group.memory = mem
+    _S.desk.memory = mem
+    if _S.group_at is not None:
+        _S.group_at.memory = mem
+    return mem
 
 
 def _make_group_at(wx, db):

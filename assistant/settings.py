@@ -88,6 +88,20 @@ DEFAULTS = {
     'GROUP_REPLY_WAIT_SECONDS': 30,
     # 员工在群里聊过之后多少分钟内，机器人不插嘴（说明有人在跟）
     'GROUP_STAFF_ACTIVE_MINUTES': 10,
+    # 客户群记忆（v2026.12.5.0，默认关；配置页「群消息回复」最下面打开）：客户群的聊天存下来、用 Chat 模型
+    # 整理成档案，机器人代答、转给值班同事、专家都能参考。见 assistant/group_memory.py
+    'GROUP_MEMORY_ENABLE': False,
+    # 第一次补多少天的历史；最多读多少条
+    'GROUP_MEMORY_BACKFILL_DAYS': 90,
+    'GROUP_MEMORY_BACKFILL_MAX_ROWS': 5000,
+    # 新消息攒够几条、群里安静几分钟才整理一次
+    'GROUP_MEMORY_MIN_NEW': 5,
+    'GROUP_MEMORY_QUIET_MINUTES': 10,
+    # 每次交给模型的聊天最多多少字（本地小模型上下文有限）；模型最多等几秒
+    'GROUP_MEMORY_CHUNK_CHARS': 5000,
+    'GROUP_MEMORY_AI_TIMEOUT_SECONDS': 300,
+    # 机器人代答时带最近几句聊天
+    'GROUP_MEMORY_CONTEXT_LINES': 20,
     # 任何群里自己人（工作同事、领导、值班同事、群员工名单）@机器人：交给专家或设提醒（v2026.12.4.3）
     'GROUP_AT_ENABLE': True,
     # 配置页「模型服务商」：服务商库（名字、地址、Key、模型列表），见 model_providers.py（v2026.12.4.7）

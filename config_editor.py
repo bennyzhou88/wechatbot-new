@@ -651,6 +651,50 @@ def group_reply():
                     'wecom_staff': wecom_staff, 'quiet': quiet, 'fallback': fallback})
 
 
+@app.route('/group_memory', methods=['GET', 'POST'])
+@login_required
+def group_memory_api():
+    """客户群记忆（v2026.12.5.0）：GET 开关、天数、每个群的进度和档案；
+    POST action=settings {enable, days} / save {group, text} / rebuild {group} / summarize {group 或 '*'}。
+    整理是机器人做的：立即整理/重新整理写 requests.json，机器人几秒内取走。"""
+    from assistant import group_memory as GM
+    cfg = parse_config()
+    root = GM.root_dir(_assistant_work_root(cfg))
+    if request.method == 'POST':
+        data = request.get_json(silent=True) or {}
+        action = data.get('action')
+        try:
+            if action == 'settings':
+                try:
+                    days = int(float(data.get('days', 90)))
+                except (TypeError, ValueError):
+                    days = 90
+                values = {'GROUP_MEMORY_ENABLE': data.get('enable') is True,
+                          'GROUP_MEMORY_BACKFILL_DAYS': max(1, min(days, 730))}
+                if any(k not in cfg for k in values):
+                    validate_config()
+                update_config(values)
+            elif action == 'save':
+                GM.save_profile(root, str(data.get('group') or ''), str(data.get('text') or '')[:20000])
+            elif action in ('rebuild', 'summarize'):
+                group = str(data.get('group') or '').strip()
+                if not group:
+                    return jsonify({'error': '没有指定群'}), 400
+                GM.add_request(root, action, group)
+            else:
+                return jsonify({'error': '未知操作'}), 400
+        except ValueError as e:
+            return jsonify({'error': str(e)}), 400
+        except Exception as e:
+            app.logger.error(f"客户群记忆操作失败: {e}")
+            return jsonify({'error': str(e)}), 500
+        cfg = parse_config()
+    return jsonify({'enable': cfg.get('GROUP_MEMORY_ENABLE') is True,
+                    'days': int(cfg.get('GROUP_MEMORY_BACKFILL_DAYS') or 90),
+                    'model': str(cfg.get('MODEL') or ''),
+                    'groups': GM.status(root)})
+
+
 # ---------------------------------------------------------------- WorkBuddy 专家
 def _workbuddy_state(cfg):
     from assistant import workbuddy_experts as X

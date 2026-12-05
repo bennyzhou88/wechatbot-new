@@ -2654,6 +2654,94 @@ a:hover { color: #06ad56 !important; }
                 else load();
             })();
 
+            // ---------------- 客户群记忆：开关、天数、每个群的档案（v2026.12.5.0） ----------------
+            (function initGroupMemory() {
+                const list = document.getElementById('gmList');
+                if (!list) return;
+                const enable = document.getElementById('gmEnable');
+                const days = document.getElementById('gmDays');
+                const status = document.getElementById('gmStatus');
+                let loaded = false;
+                const show = (t, err) => { status.textContent = t; status.style.color = err ? '#d93025' : ''; };
+                const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g,
+                    c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+                const when = ts => ts ? new Date(ts * 1000).toLocaleString('zh-CN', { hour12: false }) : '还没有';
+
+                async function call(body) {
+                    const res = await fetch('/group_memory', body ? {
+                        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+                    } : {});
+                    const data = await res.json().catch(() => ({}));
+                    if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+                    return data;
+                }
+
+                function render(data) {
+                    loaded = true;
+                    enable.checked = !!data.enable;
+                    days.value = data.days || 90;
+                    document.getElementById('gmModel').textContent = data.model || '（没填）';
+                    const groups = data.groups || [];
+                    if (!groups.length) {
+                        list.innerHTML = '<small>' + (data.enable
+                            ? '还没有客户群的记录。机器人运行时几秒内会开始读，过一会儿点「刷新进度」。'
+                            : '打开开关、启动机器人后，这里会列出每个客户群的档案。') + '</small>';
+                        return;
+                    }
+                    list.innerHTML = groups.map((g, i) => {
+                        let state = !g.backfilled ? '正在读历史…'
+                            : g.pending ? `还有 ${g.pending} 条待整理` : '已整理';
+                        if (g.error) state += '（上次出错：' + esc(g.error) + '）';
+                        return `<details class="gm-item" style="border:1px solid #e5e5e5;border-radius:8px;padding:8px 12px;margin-bottom:8px">
+                            <summary style="cursor:pointer"><b>${esc(g.name)}</b>
+                              <span class="duty-status">${state}；档案更新于 ${when(g.updated)}</span></summary>
+                            <textarea data-i="${i}" rows="14" style="width:100%;margin-top:8px;font-family:inherit">${esc(g.profile)}</textarea>
+                            <div class="duty-row" style="margin-top:6px">
+                              <button type="button" data-act="save" data-i="${i}">保存修改</button>
+                              <button type="button" data-act="summarize" data-i="${i}">立即整理</button>
+                              <button type="button" data-act="rebuild" data-i="${i}">重新整理（重读历史、档案重写）</button>
+                            </div></details>`;
+                    }).join('');
+                    list._groups = groups;
+                }
+
+                async function load() {
+                    try { render(await call()); show(''); }
+                    catch (e) { show('读取失败：' + e.message, true); }
+                }
+
+                async function saveSettings() {
+                    if (!loaded) { show('还没读到当前设置，请先点「刷新进度」', true); return; }
+                    try {
+                        render(await call({ action: 'settings', enable: enable.checked, days: parseInt(days.value || '90', 10) }));
+                        show(enable.checked ? '已打开，机器人几秒内开始读客户群' : '已关闭');
+                    } catch (e) { show('保存失败：' + e.message, true); }
+                }
+                enable.addEventListener('change', saveSettings);
+                days.addEventListener('change', saveSettings);
+                document.getElementById('gmRefresh').addEventListener('click', load);
+                document.getElementById('gmAll').addEventListener('click', async () => {
+                    try { render(await call({ action: 'summarize', group: '*' })); show('已通知机器人，有待整理的群马上开始'); }
+                    catch (e) { show('失败：' + e.message, true); }
+                });
+                list.addEventListener('click', async ev => {
+                    const btn = ev.target.closest('button[data-act]');
+                    if (!btn) return;
+                    const g = (list._groups || [])[+btn.dataset.i];
+                    if (!g) return;
+                    const act = btn.dataset.act;
+                    if (act === 'rebuild' && !confirm('重新读「' + g.name + '」的历史，档案会删掉重写（你手改的内容也会没了）。确定吗？')) return;
+                    const body = { action: act, group: g.name };
+                    if (act === 'save') body.text = list.querySelector(`textarea[data-i="${btn.dataset.i}"]`).value;
+                    try {
+                        await call(body);
+                        show(act === 'save' ? '档案已保存' : '已通知机器人（机器人要在运行中），过一会儿点「刷新进度」');
+                    } catch (e) { show('失败：' + e.message, true); }
+                });
+                if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', load);
+                else load();
+            })();
+
             // ---------------- 群消息回复：前缀（可勾选）、员工名单、等待秒数，改完立即生效 ----------------
             (function initGroupReply() {
                 const init = document.getElementById('groupReplyInitial');
@@ -5017,6 +5105,30 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
                         <small>AI 出错、超时（模型用不了）时，机器人改发这句话。群里和私聊客户都用它。留空 = 从「客户应答语」里随机挑一句。</small>
                     </div>
                     <div id="groupReplyStatus" class="duty-status" aria-live="polite"></div>
+
+                    <h3>客户群记忆</h3>
+                    <div class="form-group">
+                        <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+                            <input type="checkbox" id="gmEnable">
+                            <span>打开：把客户群的聊天存下来，用 <b>Chat 模型</b>整理成客户档案</span>
+                        </label>
+                        <div class="duty-row" style="margin-top:8px">
+                            <span>第一次补</span>
+                            <input type="number" id="gmDays" min="1" max="730" step="1" style="max-width:100px">
+                            <span>天的历史（一般 90 天）</span>
+                        </div>
+                        <small>
+                            打开后机器人在后台把每个客户群过去 N 天的聊天从电脑微信里读出来（只读，不动微信界面），整理成档案；之后有新消息就追加，群里安静 10 分钟再更新档案。<br>
+                            档案用在三个地方：机器人在群里代答时参考（仍然不报价、不承诺时间）；这一轮第一次转给值班同事时，最前面附上「进行中的事」；群里 @机器人 找专家时，专家也能看到。<br>
+                            整理时聊天内容会发给 Chat 模型（现在是 <b id="gmModel">?</b>）。用本机 llama.cpp 不花钱；用收费模型会按字数收费。<b>开关改完立即生效。</b>
+                        </small>
+                    </div>
+                    <div class="duty-row">
+                        <button type="button" id="gmRefresh">刷新进度</button>
+                        <button type="button" id="gmAll">全部立即整理</button>
+                        <span id="gmStatus" class="duty-status" aria-live="polite"></span>
+                    </div>
+                    <div id="gmList" style="margin-top:10px"></div>
                 </div>
 
                 <div id="section-workbuddy" class="content-panel">

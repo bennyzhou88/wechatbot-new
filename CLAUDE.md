@@ -224,6 +224,16 @@
 - 用户问能否改成 `-p -y`：解释了风险（微信里的人都能间接让专家执行任意命令），没替用户打开；开关仍是 config.py 的 `WORKBUDDY_SKIP_PERMISSIONS`。
 - `tools/sheets_append.py`（用户要的不依赖插件的写表脚本，gspread + 服务账号）没提交。
 
+## 客户群记忆（2026-12-05 用户要求，v2026.12.5.0）
+- 用户选：补 90 天、用 Chat 模型整理（用户在**开发机**上跑 llama.cpp + Qwen3-8B-Q5_K_M，3060 12GB，`-c 16384`、4 个 slot、`--host 0.0.0.0 --api-key`；机器人电脑要填开发机的局域网地址，开发机关机时 AI 应答退回固定句、整理暂停）、转给值班同事时附「进行中的事」、档案存电话地址。
+- `assistant/group_memory.py` 的 `GroupMemory`：会话扫描 `scan()` 认出前缀匹配的客户群（只改内存），后台线程 `step()` 一小步一小步做：① 有新消息的群 `pull`（`GetRecentItems(since=last_time-1)`，按 时间|local_id|发送人 去重）；② 没补过的群 `backfill`（`GROUP_MEMORY_BACKFILL_DAYS`/`_MAX_ROWS` 5000）；③ 到点的群 `summarize_step` 一次整理一段（`GROUP_MEMORY_CHUNK_CHARS` 5000 字，旧档案 + 这段 → 新档案）。新消息攒够 `GROUP_MEMORY_MIN_NEW`（5）条且安静 `GROUP_MEMORY_QUIET_MINUTES`（10）分钟才整理；出错 5 分钟后再试。
+- 文件在 `workspace/colleagues/全公司/客户群资料/<群>/`（放在专家共享文件夹里，专家能直接读）：`聊天记录/YYYY-MM.md`、`档案.md`、`待整理.txt`；`state.json` 进度；配置页写 `requests.json`（rebuild / summarize），机器人取走。行格式 `[YYYY-MM-DD HH:MM] 名字：内容`，自己的号写「我方」，员工名单里的人加「（员工）」，机器人固定应答语不记。
+- 提示词 `prompts/客户群档案.md`（配置页 Prompt 编辑能改），档案固定标题（`## 进行中的事` 被 `open_items` 解析）。`tidy()` 合并「## 客户」里同名的行、只留后 25 位——本机 Qwen3-8B 实测会把同一客户写好几行。
+- 用处：`GroupDesk._ai_text` 用档案（`PROFILE_HINT`：不许说价格/时间/地址/电话）+ 记录里这批话之前的 `GROUP_MEMORY_CONTEXT_LINES`（20）句代替内存里的 2 小时 15 句；`make_ack_writer` 把档案单独一段。`CustomerDesk.forward_group` 这一轮第一次转时 header 后面加「进行中的事：…——」。`GroupAtDesk.context` 加档案和聊天记录位置。
+- `integration.no_think_suffix`：模型名含 qwen3 时 user 消息末尾加 `/no_think`（客服应答和整理都加）。`make_summarizer` 超时 `GROUP_MEMORY_AI_TIMEOUT_SECONDS`（300）。
+- 配置页「群消息回复」最下面「客户群记忆」：开关 + 天数（`/group_memory` GET/POST action=settings/save/rebuild/summarize），每个群可展开看/改档案。
+- 开发机真实数据（没有 喵249 群，用一个 100 多人的团购群）：90 天 4995 条读出 110 秒（一次性），Qwen3 每段 ~130 条 17～24 秒，档案内容基本对。⏳ 没在机器人电脑、真实客户群上跑过。
+
 ## 性能（2026-12-04 用户要求，v2026.12.4.1）
 - 实测 CodeBuddy 只回一个字也要 7～8 秒（偶尔 29 秒），是它自己的启动+模型，代码改不了。同事消息默认合并等 20 秒（配置页每人可改）。
 - `check_inactive_users` 以前在任何消息发送中（`is_sending_message`）都不分派；现在 `integration.takes_batch(who)` 为真（助理处理的角色）就不等，助理本来就在后台线程里处理，发送仍排队。

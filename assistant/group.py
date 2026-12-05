@@ -20,6 +20,8 @@ from . import settings
 log = logging.getLogger('assistant.group')
 
 _ECHO_WINDOW = 180
+PROFILE_HINT = ('【这个群的客户档案：我们内部记的，只用来称呼客户、接上前面的事。档案里的价格、库存、时间、'
+                '地址、电话一律不要说出来，也不要让客户知道我们记了档案】\n')
 
 
 def _timer(delay, fn):
@@ -96,6 +98,7 @@ class GroupDesk:
         self.scheduler = scheduler or _timer
         self.rng = rng
         self.ack_writer = None          # 和私聊共用：ack_writer(上下文行, 新消息) -> 一句话
+        self.memory = None              # 客户群记忆（group_memory.GroupMemory）：档案 + 更早的聊天
         self._lock = threading.Lock()
         self._pending = {}              # (群, 客户) -> {'first': 时间, 'texts': [...]}
         self._last_staff = {}           # 群 -> 员工最后一次说话的时间
@@ -182,7 +185,7 @@ class GroupDesk:
             if now - self._last_reply.get(key, 0) < settings.get_float('CUSTOMER_AI_ACK_MIN_GAP_SECONDS'):
                 return 'skip:too_soon'
             receipt = receipt_text(p['texts'])
-            text = receipt or self._ai_text(group, p['texts'])
+            text = receipt or self._ai_text(group, p['texts'], first=p['first'])
             if text == '':
                 return 'skip:ai'
             kind = 'receipt' if receipt else ('ai_reply' if text else 'reply')
@@ -212,7 +215,23 @@ class GroupDesk:
             log.exception('群「%s」自动回复 %s 失败', group, sender)
             return None
 
-    def _ai_text(self, group, texts):
+    def _memory_context(self, group, first):
+        """客户群记忆打开时：档案（加上不许说出来的提醒）+ 记录里客户这批话之前的聊天。没有返回 None。"""
+        mem = self.memory
+        if mem is None or not settings.get('GROUP_MEMORY_ENABLE'):
+            return None
+        try:
+            prof = mem.profile(group)
+            older = mem.recent_lines(group, before=first,
+                                     n=int(settings.get_float('GROUP_MEMORY_CONTEXT_LINES')))
+        except Exception as e:
+            log.debug('读客户群记忆失败：%s', e)
+            return None
+        if not prof and not older:
+            return None
+        return ([PROFILE_HINT + prof + '\n'] if prof else []), list(older)
+
+    def _ai_text(self, group, texts, first=None):
         """AI 写一句；'' = AI 说不用回；None = 不可用，用固定应答语。"""
         if self.ack_writer is None or \
                 str(settings.get('CUSTOMER_ACK_MODE') or '').strip().lower() != 'ai':
@@ -220,6 +239,11 @@ class GroupDesk:
         n = len(texts)
         lines = [f'{name}：{t}' for _ts, name, t in self._dialog.get(group, [])]
         context = lines[:-n] if n else lines
+        mem = self._memory_context(group, first)
+        if mem is not None:
+            head, older = mem
+            # 记录里有更早的聊天就用记录（比内存里 2 小时 15 句全）；还没有就照旧用内存里的
+            context = head + (older or context)
         try:
             reply = self.ack_writer(context, list(texts))
         except Exception as e:

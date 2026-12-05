@@ -141,6 +141,7 @@ class GroupAtDesk:
         self.self_wxid = self_wxid
         self.self_names = tuple(self_names or ())
         self.skip_group = skip_group or (lambda name: False)
+        self.memory = None              # 客户群记忆：@ 发生在客户群里时，把这个群的档案也给专家
         self.clock = clock
         self.sleeper = sleeper
         self.spawn = spawn or (lambda fn: threading.Thread(target=fn, name='group-at', daemon=True).start())
@@ -361,9 +362,10 @@ class GroupAtDesk:
                 p = self._media_path(uname, group, x, save_dir, clicks)
                 if p:
                     saved[_key(x)] = p
+        mem_part = self._memory_part(group, root)
         if not talk and not saved:
-            return _ARCHIVE_NOTE, [], saved
-        parts = []
+            return '\n\n'.join(([mem_part] if mem_part else []) + [_ARCHIVE_NOTE]), [], saved
+        parts = [mem_part] if mem_part else []
         if talk:
             today = dt.datetime.fromtimestamp(now).date()
             lines = [_line(x, saved.get(_key(x)), root, saved,
@@ -381,6 +383,21 @@ class GroupAtDesk:
                          + '\n'.join(_line(x, saved.get(_key(x)), root, saved, day=True) for x in older))
         files = [saved[_key(x)] for x in wanted if _key(x) in saved]
         return '\n\n'.join(parts + [_ARCHIVE_NOTE]), files, saved
+
+    def _memory_part(self, group, root):
+        """客户群记忆里这个群的档案（专家参考），没有返回 ''。"""
+        mem = self.memory
+        if mem is None or not settings.get('GROUP_MEMORY_ENABLE'):
+            return ''
+        try:
+            prof = mem.profile(group)
+            folder = os.path.relpath(mem.folder(group), root)
+        except Exception:
+            return ''
+        if not prof:
+            return ''
+        return (f'这个群的客户档案（平时自动整理的，可能有错，以聊天记录为准）：\n{prof}\n'
+                f'（更早的完整聊天记录在「{folder}\\聊天记录」里，按月分好了，需要时可以自己查。）')
 
     # ------------------------------------------------------------ 员工群：存档 + 攒一批交给专家
     def _archive_dir(self, group):

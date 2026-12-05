@@ -403,6 +403,12 @@ class CustomerDesk:
             return False
         tid, first = self.ticket_for(f'{group}{GROUP_SEP}{customer}')
         header = f'【#{tid} 群客户：{customer}｜群：{group}】'
+        # 客户群记忆（v2026.12.5.0 用户要求）：这一轮第一次转，在最前面附上档案里「进行中的事」
+        days = max(0.0, settings.get_float('CUSTOMER_FORWARD_HISTORY_DAYS'))
+        fresh = float(self._state['last_forward'].get(group + GROUP_SEP, 0) or 0) < self.clock() - days * 86400
+        notes = self._memory_notes(group) if fresh else []
+        if notes:
+            header = '\n'.join([header, '进行中的事：'] + notes + ['——'])
         # 和私聊一样（2026-12-03 用户要求）：这个群这一轮第一次转，附上 N 天内全群所有人的聊天记录；
         # 之后只转上次转发以来的新消息（机器人/账号自己发的不再重复）
         lines, files = self._group_items(group)
@@ -451,6 +457,16 @@ class CustomerDesk:
             self._state['last_forward'][group + GROUP_SEP] = self.clock()
             self._save()
         return ok
+
+    def _memory_notes(self, group):
+        mem = getattr(self, 'memory', None)
+        if mem is None or not settings.get('GROUP_MEMORY_ENABLE'):
+            return []
+        try:
+            return list(mem.open_items(group))[:15]
+        except Exception as e:
+            log.debug('读客户群档案失败：%s', e)
+            return []
 
     def _group_items(self, group):
         """群转发要带的记录：(行列表, 原件路径列表)。读不到返回 ([], [])。
