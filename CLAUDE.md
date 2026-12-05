@@ -234,6 +234,14 @@
 - 配置页「群消息回复」最下面「客户群记忆」：开关 + 天数（`/group_memory` GET/POST action=settings/save/rebuild/summarize），每个群可展开看/改档案。
 - 开发机真实数据（没有 喵249 群，用一个 100 多人的团购群）：90 天 4995 条读出 110 秒（一次性），Qwen3 每段 ~130 条 17～24 秒，档案内容基本对。⏳ 没在机器人电脑、真实客户群上跑过。
 
+## 客户群：不 @、少出声、像真人（2026-12-05 用户要求，v2026.12.5.1）
+- 用户要求：客户群不 @ 客户（员工群、群里 @机器人找专家的答复、群提醒照旧 @）；机器人更常不出声，客户急了才回；口气像真人；客服模型和整理模型分开、各一个配置菜单。
+- 不 @：`GroupDesk._fire` 发送 `at=None`；`CustomerDesk.relay` 发回群也不 @。`GroupDesk(quiet=True)` 是个人微信客户群的新行为；企业微信桥接（封存）传 `quiet=False` 保持旧行为（每批都回、@）。
+- 少出声：`_waiting()` 从客户群记忆的记录（没有就用内存对话）往回数到我们（我方/员工）最后一次说话，得出 (等了几分钟, 没人回的条数, 急不急)；急 = `_URGENT` 关键词（急/人呢/怎么还没/？？…）或 ≥4 条或 ≥15 分钟且 ≥2 条。不急且等了不到 `GROUP_QUIET_MINUTES`（10，配置页「群消息回复」可改）→ 不问 AI、不出声，只转给值班同事（`trivial()`「好的/谢谢/嗯/表情」不转），并排一个 `_recheck` 到点再看：员工/机器人都没回、他也没再说 → 问 AI 回一句（不再转）。急或等够了才问 AI；AI 说「不回复」也照样转。AI 用不了时只有急了才发固定句。**本机 Qwen3-8B 实测让模型自己判断要不要出声会乱回（客户问「有单子了吗」回「有单子了哈」），所以出不出声由代码决定，模型只负责措辞。**
+- 像真人：新提示词 `prompts/客户群应答.md`（私聊仍用 `客服应答.md`），`make_ack_writer(prompt=, ask=)`；context 开头「【」块：档案、`STYLE_HINT` 同事口气例句（`GroupMemory.style_examples`：这个群记录里「（员工）」的话 + 「我方」真人说的，排除 `bot_sent.json` 里机器人发过的和 `_BOTTY` 客服腔，不够 6 句从别的客户群补，缓存 10 分钟）、【现在的情况】。`GroupMemory.record_bot_send` 挂在 `BotMessenger.on_sent`，记录里机器人发的写「我方（自动回复）」。回复去掉开头 @。本机 Qwen3 试：急/等久时回「绵羊油是吧，我看下哈」「嗯嗯 800g那个我问下」，「好的谢谢」不回复，0.2～0.4 秒。
+- 模型分开：`integration.MODEL_SLOTS` / `model_client(slot)`：ack = `CUSTOMER_ACK_BASE_URL/API_KEY/MODEL`，memory = `GROUP_MEMORY_BASE_URL/API_KEY/MODEL`；地址空 = 用 Chat 模型的 client（模型名填了就换），地址填了按 (地址, Key) 缓存 OpenAI client；动态读，改完立即生效。配置页「微信与模型」下「客服应答模型」「档案整理模型」（`.model-slot` 共用脚本，`/model_slot` GET/POST，Key 打码、带 * 不改；获取模型/测试走 `/list_models` `/test_model`，地址空时用 Chat 的地址和 `DEEPSEEK_API_KEY`）；`model_providers.SLOTS` 也加了 ack / memory。`/test_model` 对 qwen3 加 /no_think。
+- ⏳ 没在真实客户群跑过。
+
 ## 性能（2026-12-04 用户要求，v2026.12.4.1）
 - 实测 CodeBuddy 只回一个字也要 7～8 秒（偶尔 29 秒），是它自己的启动+模型，代码改不了。同事消息默认合并等 20 秒（配置页每人可改）。
 - `check_inactive_users` 以前在任何消息发送中（`is_sending_message`）都不分派；现在 `integration.takes_batch(who)` 为真（助理处理的角色）就不等，助理本来就在后台线程里处理，发送仍排队。

@@ -59,6 +59,8 @@ SUGGESTIONS = [
 SLOTS = {
     'chat': ('DEEPSEEK_BASE_URL', 'DEEPSEEK_API_KEY', 'MODEL', 'Chat 模型（AI 应答、领导助理、定时解析）'),
     'vision': ('MOONSHOT_BASE_URL', 'MOONSHOT_API_KEY', 'MOONSHOT_MODEL', '图片/表情识别（要选能看图的模型）'),
+    'ack': ('CUSTOMER_ACK_BASE_URL', 'CUSTOMER_ACK_API_KEY', 'CUSTOMER_ACK_MODEL', '客服应答模型（客户私聊、客户群里机器人回的那一句）'),
+    'memory': ('GROUP_MEMORY_BASE_URL', 'GROUP_MEMORY_API_KEY', 'GROUP_MEMORY_MODEL', '档案整理模型（客户群记忆）'),
     'assistant': ('ASSISTANT_BASE_URL', 'ASSISTANT_API_KEY', 'ASSISTANT_MODEL', '辅助模型'),
     'online': ('ONLINE_BASE_URL', 'ONLINE_API_KEY', 'ONLINE_MODEL', '联网搜索'),
     'embed': ('VL_EMBED_BASE_URL', 'VL_EMBED_API_KEY', 'VL_EMBED_MODEL',

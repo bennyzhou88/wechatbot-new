@@ -91,7 +91,7 @@ class WecomBridge:
         self.clock = clock
         self.group = GroupDesk(self.m, clock=clock, scheduler=scheduler,
                                is_staff=lambda n: classify_sender(n) != CUSTOMER,
-                               on_replied=self.forward)
+                               on_replied=self.forward, quiet=False)
         self.group.ack_writer = ack_writer
         self._leader_buf = {}                       # 群 -> {'msgs': [...], 'timer': Timer}
         self._lock = threading.Lock()

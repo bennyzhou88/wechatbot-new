@@ -100,7 +100,7 @@ class CustomerDesk:
     def relay(self, ticket, text):
         """把同事的答复转给客户。返回 (成功?, 给同事看的说明)。
 
-        群里的客户（编号登记成「群名\\x1f客户名」）：发回那个群并 @ 客户。
+        群里的客户（编号登记成「群名\\x1f客户名」）：发回那个群，不 @ 客户（2026-12-05 用户要求：客户群里一律不 @）。
         """
         who = self.customer_of(ticket)
         if not who:
@@ -111,10 +111,10 @@ class CustomerDesk:
             return True, ''
         if GROUP_SEP in who:
             group, cust = who.split(GROUP_SEP, 1)
-            ok = self.m.send_text(group, text, at=cust or None)
+            ok = self.m.send_text(group, text)
             if ok is False:
                 return False, f'转到群「{group}」给 {cust}（#{ticket}）失败，请人工处理。'
-            return True, f'已转到群「{group}」并 @{cust}（#{ticket}）'
+            return True, f'已转到群「{group}」给 {cust}（#{ticket}）'
         # 同事已接手：先标记，机器人不再自动应答
         with self._lock:
             self._state['last_human'][who] = self.clock()

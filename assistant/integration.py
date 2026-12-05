@@ -119,11 +119,50 @@ def load_ack_prompt():
         return _FALLBACK_ACK_PROMPT
 
 
-def make_ack_writer(llm_factory):
-    """返回 ack_writer(context_lines, new_texts) -> 一句话。用 Chat 模型（或 CUSTOMER_ACK_MODEL）。"""
+GROUP_ACK_PROMPT_FILE = os.path.join(os.path.dirname(ACK_PROMPT_FILE), '客户群应答.md')
+
+
+def load_group_ack_prompt():
+    """客户群代答的提示词：prompts/客户群应答.md（v2026.12.5.1：更少出声、学同事口气）；没有就用私聊那份。"""
+    try:
+        with open(GROUP_ACK_PROMPT_FILE, 'r', encoding='utf-8') as f:
+            return f.read().strip() or load_ack_prompt()
+    except OSError:
+        return load_ack_prompt()
+
+
+# 客服应答模型、档案整理模型（v2026.12.5.1 用户要求和 Chat 模型分开，配置页各一页）：
+# 地址留空 = 用 Chat 模型的地址和 Key（模型名填了就换模型名）。改完下一条消息就生效。
+MODEL_SLOTS = {
+    'ack': ('CUSTOMER_ACK_BASE_URL', 'CUSTOMER_ACK_API_KEY', 'CUSTOMER_ACK_MODEL'),
+    'memory': ('GROUP_MEMORY_BASE_URL', 'GROUP_MEMORY_API_KEY', 'GROUP_MEMORY_MODEL'),
+}
+_slot_clients = {}
+
+
+def model_client(slot, llm_factory):
+    """(client, 模型名)。单独设了地址就用自己的，否则跟 Chat 模型。"""
+    kb, kk, km = MODEL_SLOTS[slot]
+    base = str(settings.get(kb) or '').strip().rstrip('/')
+    model = str(settings.get(km) or '').strip()
+    if not base:
+        client, default = llm_factory()
+        return client, model or default
+    base = re.sub(r'/(chat/completions|models)$', '', base)
+    key = str(settings.get(kk) or '').strip() or 'none'
+    client = _slot_clients.get((base, key))
+    if client is None:
+        from openai import OpenAI
+        client = _slot_clients[(base, key)] = OpenAI(base_url=base, api_key=key)
+    return client, model or llm_factory()[1]
+
+
+def make_ack_writer(llm_factory, prompt=load_ack_prompt,
+                    ask='请写出这次发给客户的那一句话。'):
+    """返回 ack_writer(context_lines, new_texts) -> 一句话。用客服应答模型（没单独设就是 Chat 模型）。
+    context_lines 开头以「【」开头的几项（档案、同事口气、现在的情况）各自单独一段。"""
     def write(context_lines, new_texts):
-        client, model = llm_factory()
-        model = (settings.get('CUSTOMER_ACK_MODEL') or '').strip() or model
+        client, model = model_client('ack', llm_factory)
         timeout = max(1.0, settings.get_float('CUSTOMER_ACK_AI_TIMEOUT_SECONDS'))
         try:
             client = client.with_options(timeout=timeout, max_retries=0)
@@ -131,15 +170,15 @@ def make_ack_writer(llm_factory):
             pass
         parts = []
         context_lines = list(context_lines or [])
-        while context_lines and context_lines[0].startswith('【这个群的客户档案'):
-            parts.append(context_lines.pop(0).strip())          # 客户群记忆的档案单独一段
+        while context_lines and context_lines[0].startswith('【'):
+            parts.append(context_lines.pop(0).strip())
         if context_lines:
             parts.append('前面的对话（时间顺序）：\n' + '\n'.join(context_lines))
         parts.append('客户刚发来的消息：\n' + '\n'.join(new_texts))
-        parts.append('请写出这次发给客户的那一句话。' + no_think_suffix(model))
+        parts.append(ask + no_think_suffix(model))
         resp = client.chat.completions.create(
             model=model, temperature=0.8, max_tokens=200,
-            messages=[{'role': 'system', 'content': load_ack_prompt()},
+            messages=[{'role': 'system', 'content': prompt()},
                       {'role': 'user', 'content': '\n\n'.join(parts)}])
         return resp.choices[0].message.content or ''
     return write
@@ -152,9 +191,9 @@ def no_think_suffix(model):
 
 
 def make_summarizer(llm_factory):
-    """客户群档案整理用：summarize(system, user) -> 文字。用 Chat 模型，等得久一些。"""
+    """客户群档案整理用：summarize(system, user) -> 文字。用档案整理模型（没单独设就是 Chat 模型），等得久一些。"""
     def summarize(system, user):
-        client, model = llm_factory()
+        client, model = model_client('memory', llm_factory)
         try:
             client = client.with_options(
                 timeout=max(30.0, settings.get_float('GROUP_MEMORY_AI_TIMEOUT_SECONDS')), max_retries=1)
@@ -180,7 +219,9 @@ class _State:
         self.desk.ack_writer = make_ack_writer(llm_factory)
         messenger.on_sent.append(self.desk.record_bot_send)
         self.group = GroupDesk(messenger, on_replied=self.desk.forward_group)
-        self.group.ack_writer = self.desk.ack_writer
+        self.group.ack_writer = make_ack_writer(
+            llm_factory, prompt=load_group_ack_prompt,
+            ask='要回的话，写出发到群里的那一句话；不用回就只输出：不回复')
         from .colleague import ColleagueDesk
         self.colleagues = ColleagueDesk(messenger)   # 工作同事 → WorkBuddy 专家
         from .schedule import ScheduleDesk, make_db_resolver, make_llm_parser
@@ -297,6 +338,7 @@ def _make_group_memory(wx):
         log.warning('[助理] 客户群记忆启动失败：%s', e)
         return None
     mem.start()
+    _S.m.on_sent.append(mem.record_bot_send)   # 记下机器人自己发的话：不当成同事的口气去学
     _S.group.memory = mem
     _S.desk.memory = mem
     if _S.group_at is not None:

@@ -635,10 +635,15 @@ def group_reply():
         quiet = 10
     quiet = max(0, min(quiet, 240))
     fallback = ' '.join(str(data.get('fallback', '你好，在的') or '').split())[:60]
+    try:
+        speak_after = int(float(data.get('speak_after', 10)))
+    except (TypeError, ValueError):
+        speak_after = 10
+    speak_after = max(0, min(speak_after, 240))
     values = {'GROUP_PREFIX_OPTIONS': options, 'GROUP_REPLY_PREFIXES': checked,
               'GROUP_STAFF_LIST': staff, 'GROUP_REPLY_WAIT_SECONDS': wait,
               'GROUP_WECOM_AS_STAFF': wecom_staff, 'GROUP_STAFF_ACTIVE_MINUTES': quiet,
-              'CUSTOMER_AI_FALLBACK_MESSAGE': fallback}
+              'GROUP_QUIET_MINUTES': speak_after, 'CUSTOMER_AI_FALLBACK_MESSAGE': fallback}
     try:
         cfg = parse_config()
         if any(k not in cfg for k in values):
@@ -648,7 +653,8 @@ def group_reply():
         app.logger.error(f"保存群消息回复设置失败: {e}")
         return jsonify({'error': str(e)}), 500
     return jsonify({'prefix_options': options, 'prefixes': checked, 'staff': staff, 'wait': wait,
-                    'wecom_staff': wecom_staff, 'quiet': quiet, 'fallback': fallback})
+                    'wecom_staff': wecom_staff, 'quiet': quiet, 'speak_after': speak_after,
+                    'fallback': fallback})
 
 
 @app.route('/group_memory', methods=['GET', 'POST'])
@@ -689,10 +695,54 @@ def group_memory_api():
             app.logger.error(f"客户群记忆操作失败: {e}")
             return jsonify({'error': str(e)}), 500
         cfg = parse_config()
+    model = str(cfg.get('GROUP_MEMORY_MODEL') or '').strip() or str(cfg.get('MODEL') or '')
     return jsonify({'enable': cfg.get('GROUP_MEMORY_ENABLE') is True,
                     'days': int(cfg.get('GROUP_MEMORY_BACKFILL_DAYS') or 90),
-                    'model': str(cfg.get('MODEL') or ''),
+                    'model': model,
                     'groups': GM.status(root)})
+
+
+# 客服应答模型 / 档案整理模型（v2026.12.5.1）：和 Chat 模型分开，各一页；地址留空 = 跟 Chat 模型
+_MODEL_SLOT_KEYS = {
+    'ack': ('CUSTOMER_ACK_BASE_URL', 'CUSTOMER_ACK_API_KEY', 'CUSTOMER_ACK_MODEL'),
+    'memory': ('GROUP_MEMORY_BASE_URL', 'GROUP_MEMORY_API_KEY', 'GROUP_MEMORY_MODEL'),
+}
+
+
+def _model_slot_state(cfg, slot):
+    kb, kk, km = _MODEL_SLOT_KEYS[slot]
+    key = str(cfg.get(kk) or '')
+    return {'slot': slot, 'base_url': str(cfg.get(kb) or ''), 'api_key': hide_api_key(key) if key else '',
+            'key_field': kk, 'model': str(cfg.get(km) or ''),
+            'chat_base_url': str(cfg.get('DEEPSEEK_BASE_URL') or ''), 'chat_model': str(cfg.get('MODEL') or '')}
+
+
+@app.route('/model_slot', methods=['GET', 'POST'])
+@login_required
+def model_slot():
+    """GET ?slot=ack|memory；POST {slot, base_url, api_key, model}。Key 是打码的（带 *）就不改。立即生效。"""
+    data = request.get_json(silent=True) or {} if request.method == 'POST' else {}
+    slot = str((data.get('slot') if data else request.args.get('slot')) or '')
+    if slot not in _MODEL_SLOT_KEYS:
+        return jsonify({'error': '未知的模型用途'}), 400
+    if request.method == 'POST':
+        kb, kk, km = _MODEL_SLOT_KEYS[slot]
+        base = str(data.get('base_url') or '').strip()[:300]
+        if base and not base.startswith(('http://', 'https://')):
+            return jsonify({'error': '地址要以 http:// 或 https:// 开头'}), 400
+        values = {kb: base, km: str(data.get('model') or '').strip()[:120]}
+        key = str(data.get('api_key') or '').strip()[:300]
+        if not is_hidden_api_key(key):
+            values[kk] = key
+        try:
+            cfg = parse_config()
+            if any(k not in cfg for k in values):
+                validate_config()
+            update_config(values)
+        except Exception as e:
+            app.logger.error(f"保存模型设置失败: {e}")
+            return jsonify({'error': str(e)}), 500
+    return jsonify(_model_slot_state(parse_config(), slot))
 
 
 # ---------------------------------------------------------------- WorkBuddy 专家
@@ -1046,7 +1096,7 @@ def workbuddy_web():
 
 # ---------------------------------------------------------------- 模型：获取列表 / 测试
 _MODEL_KEY_FIELDS = {'DEEPSEEK_API_KEY', 'MOONSHOT_API_KEY', 'ONLINE_API_KEY',
-                     'ASSISTANT_API_KEY', 'FORUM_API_KEY'}
+                     'ASSISTANT_API_KEY', 'FORUM_API_KEY', 'CUSTOMER_ACK_API_KEY', 'GROUP_MEMORY_API_KEY'}
 
 
 def _model_request_params(data):
@@ -1283,7 +1333,7 @@ def test_model():
         content = [{'type': 'text', 'text': '这张图片是什么颜色？只用两三个字回答。'},
                    {'type': 'image_url', 'image_url': {'url': img}}]
     else:
-        content = '请只回复两个字：收到'
+        content = '请只回复两个字：收到' + ('\n/no_think' if 'qwen3' in model.lower() else '')
     payload = {'model': model, 'messages': [{'role': 'user', 'content': content}],
                'max_tokens': 50, 'temperature': 0.1, 'stream': False}
     headers = {'Content-Type': 'application/json'}

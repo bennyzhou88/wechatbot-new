@@ -1190,7 +1190,9 @@ class GroupMessenger:
 def _group_desk(clock, overrides=None):
     from assistant.group import GroupDesk
     cfg = {'ASSISTANT_ENABLE': True, 'GROUP_REPLY_PREFIXES': ['EWE', '客服群'],
-           'GROUP_STAFF_LIST': ['小王'], 'DUTY_COLLEAGUE_OPTIONS': ['美杜莎Heidi']}
+           'GROUP_STAFF_LIST': ['小王'], 'DUTY_COLLEAGUE_OPTIONS': ['美杜莎Heidi'],
+           # 这些老测试测的是「到点交给 AI」那一段：不等「客户不急时多少分钟才回」（另见 test_group_memory）
+           'GROUP_QUIET_MINUTES': 0}
     cfg.update(overrides or {})
     settings.configure(overrides=cfg)
     timers = []
@@ -1217,7 +1219,7 @@ def test_group_reply_when_no_staff_answers():
     assert len(timers) == 1 and 25 <= timers[0][0] <= 35            # 设定 30 秒，上下随机 5 秒
     clock.t += 32
     assert timers[0][1]() == 'ai_reply'
-    assert m.sent == [('EWE群', '收到，我帮您看一下～', '张三')]       # @客户
+    assert m.sent == [('EWE群', '收到，我帮您看一下～', None)]         # 客户群里不 @ 客户（2026-12-05）
 
 
 def test_group_reply_forwarded_to_duty_and_relayed_back_with_at(tmp_path):
@@ -1232,16 +1234,16 @@ def test_group_reply_forwarded_to_duty_and_relayed_back_with_at(tmp_path):
     gdesk.on_message('EWE群', '张三', '这个还有货吗')
     clock.t += 31
     assert timers[0][1]() == 'ai_reply'
-    assert m.sent[0] == ('EWE群', '在的，我看一下～', '张三')
+    assert m.sent[0] == ('EWE群', '在的，我看一下～', None)
     who, note, at = m.sent[1]
     assert who == '美杜莎Heidi' and at is None
     assert note.startswith('【#1 群客户：张三｜群：EWE群】')
     assert '张三：这个还有货吗' in note
     assert '机器人' not in note and '引用' not in note
-    # 同事引用转发回复 → 发回群里并 @ 张三
+    # 同事引用转发回复 → 发回群里，不 @ 张三
     ticket, text = parse_relay(f'[引用<{note.splitlines()[0]}>消息]: 有的，今天发货')
     ok, info = desk.relay(ticket, text)
-    assert ok and m.sent[-1] == ('EWE群', '有的，今天发货', '张三') and '@张三' in info
+    assert ok and m.sent[-1] == ('EWE群', '有的，今天发货', None) and '张三' in info
     # 没设值班同事：不转
     settings.configure(overrides={'CUSTOMER_FORWARD_TARGET': '', 'OWNER_NOTIFY_TARGET': ''})
     assert desk.forward_group('EWE群', '李四', ['在吗'], clock.t) is False
@@ -1350,7 +1352,7 @@ def test_receipt_for_waybill_and_pdf(tmp_path, monkeypatch):
     gdesk.on_message('EWE群', '张三', '[PDF文件 运单.pdf]')
     clock.t += 40
     assert timers[0][1]() == 'receipt'
-    assert m.sent == [('EWE群', '收到，谢谢', '张三')]
+    assert m.sent == [('EWE群', '收到，谢谢', None)]
     # 快递单 + 提问：交给 AI
     gdesk.on_message('EWE群', '王五', '[快递单图片]')
     gdesk.on_message('EWE群', '王五', '这个到哪了')
@@ -1371,11 +1373,14 @@ def test_group_ai_failure_uses_fallback_message():
     desk.ack_writer = broken
     desk.on_message('EWE群', '张三', '在吗？')
     clock.t += 31
-    assert timers[0][1]() == 'reply'
-    assert m.sent == [('EWE群', '你好，在的', '张三')]                # AI 没响应 → 固定回答
+    assert timers[0][1]() == 'skip:quiet' and m.sent == []          # AI 没响应、客户不急 → 不出声
+    desk.on_message('EWE群', '张三', '人呢？？怎么还没回')
+    clock.t += 31
+    assert timers[1][1]() == 'reply'
+    assert m.sent == [('EWE群', '你好，在的', None)]                 # 客户急了 → 固定回答
     # 固定模式还是用客户应答语
     m2, desk2, timers2 = _group_desk(clock, {'CUSTOMER_ACK_MODE': 'fixed'})
-    desk2.on_message('EWE群', '李四', '在吗？')
+    desk2.on_message('EWE群', '李四', '急用，在吗？')
     clock.t += 31
     timers2[0][1]()
     assert m2.sent[0][1] in settings.DEFAULTS['CUSTOMER_ACK_MESSAGES']
@@ -1433,6 +1438,7 @@ def test_group_wecom_members_as_staff_option():
 def test_group_bot_echo_is_not_staff_and_recent_staff_blocks():
     clock = Clock()
     m, desk, timers = _group_desk(clock)
+    desk.ack_writer = lambda ctx, new: '在的'
     desk.on_message('EWE群', '张三', '你好')
     clock.t += 35
     timers[0][1]()

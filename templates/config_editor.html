@@ -2654,6 +2654,82 @@ a:hover { color: #06ad56 !important; }
                 else load();
             })();
 
+            // ---------------- 客服应答模型 / 档案整理模型（v2026.12.5.1）：地址留空 = 跟 Chat 模型 ----------------
+            (function initModelSlots() {
+                document.querySelectorAll('.model-slot').forEach(box => {
+                    const slot = box.dataset.slot;
+                    box.innerHTML = `
+                        <div class="form-group"><label>API 地址（留空 = 跟 Chat 模型一样）</label>
+                          <input type="text" class="ms-base" placeholder="例如 http://192.168.1.10:8080/v1"></div>
+                        <div class="form-group"><label>API Key（地址留空时不用填）</label>
+                          <input type="text" class="ms-key" placeholder="sk-xxxx" autocomplete="off">
+                          <small class="ms-keyhint"></small></div>
+                        <div class="form-group"><label>模型名（留空 = 跟 Chat 模型一样）</label>
+                          <input type="text" class="ms-model" list="ms-list-${slot}" autocomplete="off">
+                          <datalist id="ms-list-${slot}"></datalist>
+                          <div class="duty-row" style="margin-top:6px">
+                            <button type="button" class="ms-fetch">获取可用模型</button>
+                            <button type="button" class="ms-test">测试模型</button>
+                            <button type="button" class="ms-save">保存</button>
+                          </div>
+                          <small class="ms-now"></small></div>
+                        <div class="duty-status ms-status" aria-live="polite"></div>`;
+                    const $ = s => box.querySelector(s);
+                    const status = $('.ms-status');
+                    let st = null;
+                    const show = (t, err) => { status.textContent = t; status.style.color = err ? '#d93025' : ''; status.style.whiteSpace = 'pre-wrap'; };
+                    function fill(data) {
+                        st = data;
+                        $('.ms-base').value = data.base_url || '';
+                        $('.ms-key').value = data.api_key || '';
+                        $('.ms-model').value = data.model || '';
+                        $('.ms-keyhint').textContent = (data.api_key || '').includes('*') ? '已隐藏完整 Key；要改就直接输入新的。' : '';
+                        $('.ms-now').textContent = '现在实际用的：' + (data.base_url || ('跟 Chat 模型（' + (data.chat_base_url || '没填') + '）'))
+                            + '，模型 ' + (data.model || data.chat_model || '没填');
+                    }
+                    // 测试/获取模型：地址留空就用 Chat 模型的地址和 Key
+                    function target() {
+                        const base = $('.ms-base').value.trim();
+                        return base ? { base_url: base, api_key: $('.ms-key').value.trim(), key_field: st && st.key_field }
+                                    : { base_url: (st && st.chat_base_url) || '', api_key: '', key_field: 'DEEPSEEK_API_KEY' };
+                    }
+                    async function post(url, body) {
+                        const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+                        const data = await res.json().catch(() => ({}));
+                        if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+                        return data;
+                    }
+                    $('.ms-fetch').addEventListener('click', async () => {
+                        show('正在获取…');
+                        try {
+                            const d = await post('/list_models', target());
+                            if (!d.ok) throw new Error(d.error || '获取失败');
+                            $(`#ms-list-${slot}`).innerHTML = d.models.map(m => `<option value="${m.replace(/"/g, '&quot;')}">`).join('');
+                            show(`拿到 ${d.models.length} 个模型，点模型名输入框就能选。`);
+                        } catch (e) { show('获取失败：' + e.message, true); }
+                    });
+                    $('.ms-test').addEventListener('click', async () => {
+                        show('正在测试…');
+                        try {
+                            const d = await post('/test_model', Object.assign(target(), { model: $('.ms-model').value.trim() || (st && st.chat_model) || '' }));
+                            if (!d.ok) throw new Error(d.error || '测试失败');
+                            show(`能用：${d.seconds} 秒，回复「${d.reply}」`);
+                        } catch (e) { show('不能用：' + e.message, true); }
+                    });
+                    $('.ms-save').addEventListener('click', async () => {
+                        if (!st) { show('还没读到当前设置，请刷新页面', true); return; }
+                        try {
+                            fill(await post('/model_slot', { slot, base_url: $('.ms-base').value.trim(),
+                                api_key: $('.ms-key').value.trim(), model: $('.ms-model').value.trim() }));
+                            show('已保存，立即生效。');
+                        } catch (e) { show('保存失败：' + e.message, true); }
+                    });
+                    const load = () => fetch('/model_slot?slot=' + slot).then(r => r.json()).then(fill).catch(e => show('读取失败：' + e.message, true));
+                    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', load);
+                    else load();
+                });
+            })();
+
             // ---------------- 客户群记忆：开关、天数、每个群的档案（v2026.12.5.0） ----------------
             (function initGroupMemory() {
                 const list = document.getElementById('gmList');
@@ -2759,6 +2835,7 @@ a:hover { color: #06ad56 !important; }
                 const waitInput = document.getElementById('groupWait');
                 const wecomStaff = document.getElementById('groupWecomStaff');
                 const quietInput = document.getElementById('groupQuiet');
+                const speakInput = document.getElementById('groupSpeakAfter');
                 const fallbackInput = document.getElementById('groupFallback');
                 const picker = document.getElementById('groupStaffPicker');
                 const status = document.getElementById('groupReplyStatus');
@@ -2826,6 +2903,7 @@ a:hover { color: #06ad56 !important; }
                     waitInput.value = st.wait;
                     wecomStaff.checked = !!st.wecom_staff;
                     quietInput.value = st.quiet;
+                    speakInput.value = st.speak_after == null ? 10 : st.speak_after;
                     fallbackInput.value = st.fallback == null ? '你好，在的' : st.fallback;
                 }
 
@@ -2878,6 +2956,12 @@ a:hover { color: #06ad56 !important; }
                     st.quiet = isNaN(v) ? 10 : Math.max(0, Math.min(240, v));
                     persist(st.quiet ? `已保存：员工说过话后 ${st.quiet} 分钟内，机器人不插嘴`
                                      : '已保存：不限制，员工说过话后客户再说，机器人照样按等待时间回');
+                });
+                speakInput.addEventListener('change', () => {
+                    const v = parseInt(speakInput.value, 10);
+                    st.speak_after = isNaN(v) ? 10 : Math.max(0, Math.min(240, v));
+                    persist(st.speak_after ? `已保存：客户不急时，说完 ${st.speak_after} 分钟还没人理，机器人才回一句`
+                                           : '已保存：客户说话后没人理，机器人按等待时间就回（不再等）');
                 });
                 fallbackInput.addEventListener('change', () => {
                     st.fallback = fallbackInput.value.trim();
@@ -4875,6 +4959,8 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
                 <li><a href="#" data-target="section-wechat-account"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M11 18h2"/></svg><span>微信账号</span></a></li>
                 <li><a href="#" data-target="section-model-providers"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg><span>模型服务商</span></a></li>
                 <li><a href="#" data-target="section-chat-model"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="5" width="14" height="14" rx="2"/><path d="M9 9h6v6H9zM9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></svg><span>Chat 模型配置</span></a></li>
+                <li><a href="#" data-target="section-ack-model"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg><span>客服应答模型</span></a></li>
+                <li><a href="#" data-target="section-memory-model"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h12l4 4v12H4z"/><path d="M8 12h8M8 16h5"/></svg><span>档案整理模型</span></a></li>
                 <li><a href="#" data-target="section-image-recognition"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="M21 16l-5-5-9 9"/></svg><span>图片/表情包识别</span></a></li>
                 <li><a href="#" data-target="section-online-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.8 2.5 15.2 0 18M12 3c-2.5 2.8-2.5 15.2 0 18"/></svg><span>联网搜索配置</span></a></li>
                 <li class="nav-group">陪聊功能</li>
@@ -5045,7 +5131,7 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
                         群名以<b>勾选的前缀</b>开头的群，客户在群里说话后，如果<b>员工在等待时间内没有回复</b>，机器人就 @客户 回一句"收到、稍等"之类的话（AI 按内容回，不答具体业务）。<br>
                         员工回了，机器人就不回；员工刚在群里聊过（默认 10 分钟内，可在最下面改），机器人也不插嘴。<b>改完立即生效</b>，不用点「保存配置」，也不用重启。需要先打开「工作助理」的总开关。
                     </small>
-                    <input type="hidden" id="groupReplyInitial" value='{{ {"prefix_options": (config.GROUP_PREFIX_OPTIONS or []), "prefixes": (config.GROUP_REPLY_PREFIXES or []), "staff": (config.GROUP_STAFF_LIST or []), "wait": (config.GROUP_REPLY_WAIT_SECONDS or 30), "wecom_staff": (config.GROUP_WECOM_AS_STAFF is sameas true), "quiet": (config.GROUP_STAFF_ACTIVE_MINUTES if config.GROUP_STAFF_ACTIVE_MINUTES is number else 10), "fallback": (config.CUSTOMER_AI_FALLBACK_MESSAGE if config.CUSTOMER_AI_FALLBACK_MESSAGE is string else '你好，在的')} | tojson }}'>
+                    <input type="hidden" id="groupReplyInitial" value='{{ {"prefix_options": (config.GROUP_PREFIX_OPTIONS or []), "prefixes": (config.GROUP_REPLY_PREFIXES or []), "staff": (config.GROUP_STAFF_LIST or []), "wait": (config.GROUP_REPLY_WAIT_SECONDS or 30), "wecom_staff": (config.GROUP_WECOM_AS_STAFF is sameas true), "quiet": (config.GROUP_STAFF_ACTIVE_MINUTES if config.GROUP_STAFF_ACTIVE_MINUTES is number else 10), "speak_after": (config.GROUP_QUIET_MINUTES if config.GROUP_QUIET_MINUTES is number else 10), "fallback": (config.CUSTOMER_AI_FALLBACK_MESSAGE if config.CUSTOMER_AI_FALLBACK_MESSAGE is string else '你好，在的')} | tojson }}'>
 
                     <h3>群名前缀</h3>
                     <div class="form-group">
@@ -5095,6 +5181,12 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
                             <input type="number" id="groupQuiet" min="0" max="240" step="1" style="max-width:120px">
                             <span>分钟内，机器人不插嘴（填 0 = 不限制，一般 10 分钟）</span>
                         </div>
+                        <div class="duty-row" style="margin-top:8px">
+                            <span>客户不急时，说完</span>
+                            <input type="number" id="groupSpeakAfter" min="0" max="240" step="1" style="max-width:120px">
+                            <span>分钟还没人理，机器人才回一句（一般 10 分钟）</span>
+                        </div>
+                        <small>客户群里机器人<b>多数时候不出声</b>，消息照样转给值班同事；客户看起来急了（催、问「人呢」、连发好几条）就马上回。回的时候学同事平时的口气，<b>不 @ 客户</b>。</small>
                     </div>
 
                     <h3>AI 没响应时的固定回答</h3>
@@ -5110,7 +5202,7 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
                     <div class="form-group">
                         <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
                             <input type="checkbox" id="gmEnable">
-                            <span>打开：把客户群的聊天存下来，用 <b>Chat 模型</b>整理成客户档案</span>
+                            <span>打开：把客户群的聊天存下来，用<b>档案整理模型</b>（左侧「微信与模型」里设，没设就用 Chat 模型）整理成客户档案</span>
                         </label>
                         <div class="duty-row" style="margin-top:8px">
                             <span>第一次补</span>
@@ -5120,7 +5212,7 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
                         <small>
                             打开后机器人在后台把每个客户群过去 N 天的聊天从电脑微信里读出来（只读，不动微信界面），整理成档案；之后有新消息就追加，群里安静 10 分钟再更新档案。<br>
                             档案用在三个地方：机器人在群里代答时参考（仍然不报价、不承诺时间）；这一轮第一次转给值班同事时，最前面附上「进行中的事」；群里 @机器人 找专家时，专家也能看到。<br>
-                            整理时聊天内容会发给 Chat 模型（现在是 <b id="gmModel">?</b>）。用本机 llama.cpp 不花钱；用收费模型会按字数收费。<b>开关改完立即生效。</b>
+                            整理时聊天内容会发给档案整理模型（现在是 <b id="gmModel">?</b>）。打开后，机器人在客户群里代答时还会学同事平时的口气。用本机 llama.cpp 不花钱；用收费模型会按字数收费。<b>开关改完立即生效。</b>
                         </small>
                     </div>
                     <div class="duty-row">
@@ -5702,6 +5794,20 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
                             <button type="button" id="cancelEditBtn" class="nav-button" style="background-color: #f44336;">取消</button>
                         </div>
                     </div>
+                </div>
+
+                <div id="section-ack-model" class="content-panel">
+                    <h2>客服应答模型</h2>
+                    <small>客户私聊、客户群里机器人自动回的那一句话用这个模型。要快：每次最多等 6 秒，超时就不回（客户群）或改发固定的话（私聊）。<br>
+                        <b>地址留空 = 跟「Chat 模型配置」用同一个</b>；只填模型名 = 同一个地址换个模型。也可以在「模型服务商」页的「用在哪里」里直接选。<b>保存后立即生效</b>，不用重启。</small>
+                    <div class="model-slot" data-slot="ack"></div>
+                </div>
+
+                <div id="section-memory-model" class="content-panel">
+                    <h2>档案整理模型</h2>
+                    <small>「群消息回复 → 客户群记忆」把聊天整理成客户档案时用这个模型。不着急（每次最多等 5 分钟），可以用本机的免费模型。<br>
+                        <b>地址留空 = 跟「Chat 模型配置」用同一个</b>；只填模型名 = 同一个地址换个模型。<b>保存后立即生效</b>，不用重启。</small>
+                    <div class="model-slot" data-slot="memory"></div>
                 </div>
 
                 <div id="section-chat-model" class="content-panel">

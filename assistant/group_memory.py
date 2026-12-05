@@ -36,6 +36,7 @@ ROOT_PARTS = ('colleagues', '全公司', '客户群资料')
 PROFILE = '档案.md'
 QUEUE = '待整理.txt'
 STATE = 'state.json'
+BOT_SENT = 'bot_sent.json'
 REQUESTS = 'requests.json'
 OPEN_HEADING = '## 进行中的事'
 PROMPT_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
@@ -145,8 +146,20 @@ def tidy(profile, max_customers=25):
     return '\n'.join(out).strip()
 
 
-def render(item, staff=frozenset()):
-    """GetRecentItems 的一项 → 「[2026-12-05 09:48] 名字：内容」。没内容返回 ''。"""
+_AT_HEAD = re.compile(r'^(?:@[^\s @]{1,40}[  ]+)+')
+BOT_WHO = '我方（自动回复）'
+# 以前机器人发的话（还没开始记「哪些是机器人发的」之前）大多是这种客服腔：不拿来当同事口气的例子
+_BOTTY = re.compile(r'稍等|核实|确认一下|帮您|为您|您好|亲[，,~～！!]|～|~')
+
+
+def norm_text(text):
+    """比较用：去掉开头的 @某某、空白。"""
+    return ''.join(_AT_HEAD.sub('', str(text or '').strip()).split())
+
+
+def render(item, staff=frozenset(), bot_texts=frozenset()):
+    """GetRecentItems 的一项 → 「[2026-12-05 09:48] 名字：内容」。没内容返回 ''。
+    机器人自己发的（bot_texts 里有）写成「我方（自动回复）」，真人用这个号发的写「我方」。"""
     kind = item.get('kind') or 'text'
     text = ' '.join(str(item.get('text') or '').split())
     if kind == 'emotion':
@@ -173,7 +186,7 @@ def render(item, staff=frozenset()):
         content = content[:500] + '…'
     sender = (item.get('sender') or '').strip()
     if item.get('self'):
-        who = '我方'
+        who = BOT_WHO if bot_texts and norm_text(item.get('text')) in bot_texts else '我方'
     elif sender and sender in staff:
         who = f'{sender}（员工）'
     else:
@@ -251,6 +264,11 @@ class GroupMemory:
         if not isinstance(self._state, dict):
             self._state = {}
         self._tail = {}                     # 群名 -> deque[(时间, 行)]，给机器人代答当上下文
+        self._bot = _read_json(os.path.join(self.root, BOT_SENT), [])   # 机器人发过的话（norm_text）
+        if not isinstance(self._bot, list):
+            self._bot = []
+        self._bot_set = set(self._bot)
+        self._examples = {}                 # 群名 -> (时间, [例句])
         self._wake = threading.Event()
         self._stop = False
         self._thread = None
@@ -367,13 +385,30 @@ class GroupMemory:
         return st['pending'] >= 200 and quiet >= 60      # 一直有人聊：攒多了也整理
 
     # ------------------------------------------------------------ 读消息
+    def record_bot_send(self, who, text):
+        """BotMessenger.on_sent 回调：记下机器人发过的话（最多 3000 条），之后在记录里标成「自动回复」。"""
+        t = norm_text(text)
+        if not t or t in self._bot_set:
+            return
+        with self._lock:
+            self._bot.append(t)
+            self._bot_set.add(t)
+            if len(self._bot) > 3000:
+                self._bot = self._bot[-3000:]
+                self._bot_set = set(self._bot)
+            try:
+                _write_text(os.path.join(self.root, BOT_SENT), json.dumps(self._bot, ensure_ascii=False))
+            except OSError:
+                pass
+
     def _render_items(self, items):
         staff = frozenset(self.staff() or ())
+        bot = frozenset(self._bot_set)
         out = []
         for it in items or []:
             if it.get('self') and self.is_bot_text(it.get('text') or ''):
                 continue                    # 机器人的固定应答语不记
-            ln = render(it, staff)
+            ln = render(it, staff, bot)
             if ln:
                 out.append((it.get('time') or 0, ln))
         return out
@@ -562,6 +597,64 @@ class GroupMemory:
 
     def folder(self, name):
         return group_dir(name, self.root)
+
+    # ------------------------------------------------------------ 同事口气的例子
+    def _staff_lines(self, name, limit=200):
+        """这个群记录里真人同事回的话（最近两个月）：员工名单里的人，加上这个号真人发的（不是自动回复、
+        也不像以前机器人的客服腔）。只要文字、2～40 字。"""
+        folder = os.path.join(group_dir(name, self.root), '聊天记录')
+        try:
+            files = sorted(f for f in os.listdir(folder) if f.endswith('.md'))[-2:]
+        except OSError:
+            return []
+        out = []
+        for fn in files:
+            try:
+                with open(os.path.join(folder, fn), 'r', encoding='utf-8') as f:
+                    rows = f.read().splitlines()
+            except OSError:
+                continue
+            for ln in rows:
+                m = re.match(r'^\[[^\]]+\] ([^：]{1,60})：(.*)$', ln)
+                if not m:
+                    continue
+                who, said = m.group(1), _AT_HEAD.sub('', m.group(2)).strip()
+                if who == '我方':
+                    if norm_text(said) in self._bot_set or _BOTTY.search(said):
+                        continue
+                elif not who.endswith('（员工）'):
+                    continue
+                if 2 <= len(said) <= 40 and not said.startswith('[') and '[图片' not in said:
+                    out.append(said)
+        return out[-limit:]
+
+    def style_examples(self, name, n=12):
+        """给客户群代答当口气参考的例句：先用这个群的，不够 6 句再从别的客户群补。缓存 10 分钟。"""
+        now = time.time()
+        hit = self._examples.get(name)
+        if hit and now - hit[0] < 600:
+            return hit[1]
+        seen, picked = set(), []
+
+        def take(lines):
+            for s in reversed(lines):
+                if s not in seen:
+                    seen.add(s)
+                    picked.append(s)
+                if len(picked) >= n:
+                    return
+
+        take(self._staff_lines(name))
+        if len(picked) < 6:
+            with self._lock:
+                others = [st.get('name') for st in self._state.values() if st.get('name') and st.get('name') != name]
+            for other in others:
+                take(self._staff_lines(other, limit=40))
+                if len(picked) >= n:
+                    break
+        picked = picked[:n][::-1]
+        self._examples[name] = (now, picked)
+        return picked
 
 
 def status(root):

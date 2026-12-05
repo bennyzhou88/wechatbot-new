@@ -51,7 +51,10 @@ DEFAULTS = {
     # 应答方式：'ai' = 用 AI 按客户说的内容回一句（提示词在 prompts/客服应答.md）；
     #           'fixed' = 从 CUSTOMER_ACK_MESSAGES 里随机挑。AI 出错/超时会自动退回 fixed
     'CUSTOMER_ACK_MODE': 'ai',
-    # AI 应答用的模型，留空 = 用 Chat 模型（MODEL）
+    # 客服应答模型（配置页「客服应答模型」，v2026.12.5.1）：地址留空 = 用 Chat 模型的地址和 Key；
+    # 模型名留空 = 用 Chat 模型（MODEL）。改完下一条消息就生效
+    'CUSTOMER_ACK_BASE_URL': '',
+    'CUSTOMER_ACK_API_KEY': '',
     'CUSTOMER_ACK_MODEL': '',
     # AI 应答最多等模型几秒（超时就用固定应答语，保证 25 秒内回）
     'CUSTOMER_ACK_AI_TIMEOUT_SECONDS': 6,
@@ -88,6 +91,9 @@ DEFAULTS = {
     'GROUP_REPLY_WAIT_SECONDS': 30,
     # 员工在群里聊过之后多少分钟内，机器人不插嘴（说明有人在跟）
     'GROUP_STAFF_ACTIVE_MINUTES': 10,
+    # 客户群里机器人多数时候不出声（v2026.12.5.1 用户要求）：客户看起来急了（催、问「人呢」、连发好几条），
+    # 或者说完这么多分钟还没人理，机器人才回一句。不出声的消息照样转给值班同事
+    'GROUP_QUIET_MINUTES': 10,
     # 客户群记忆（v2026.12.5.0，默认关；配置页「群消息回复」最下面打开）：客户群的聊天存下来、用 Chat 模型
     # 整理成档案，机器人代答、转给值班同事、专家都能参考。见 assistant/group_memory.py
     'GROUP_MEMORY_ENABLE': False,
@@ -100,6 +106,10 @@ DEFAULTS = {
     # 每次交给模型的聊天最多多少字（本地小模型上下文有限）；模型最多等几秒
     'GROUP_MEMORY_CHUNK_CHARS': 5000,
     'GROUP_MEMORY_AI_TIMEOUT_SECONDS': 300,
+    # 档案整理模型（配置页「档案整理模型」，v2026.12.5.1）：留空 = 用 Chat 模型
+    'GROUP_MEMORY_BASE_URL': '',
+    'GROUP_MEMORY_API_KEY': '',
+    'GROUP_MEMORY_MODEL': '',
     # 机器人代答时带最近几句聊天
     'GROUP_MEMORY_CONTEXT_LINES': 20,
     # 任何群里自己人（工作同事、领导、值班同事、群员工名单）@机器人：交给专家或设提醒（v2026.12.4.3）

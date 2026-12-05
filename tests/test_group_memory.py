@@ -209,3 +209,72 @@ def test_forward_group_adds_open_items(tmp_path):
     assert '进行中的事：\n- 12-01 ada：问 a2 价格，等报价\n——' in m.sent[0]
     desk.forward_group(GN, 'ada', ['还在吗'], T0)
     assert '进行中的事' not in m.sent[1]                 # 同一轮第二次不再附
+
+
+def test_quiet_group_forwards_without_reply_and_skips_trivial():
+    from assistant.group import GroupDesk, trivial
+    sent, fwd, timers = [], [], []
+
+    class M:
+        def send_text(self, who, text, at=None):
+            sent.append((who, text, at))
+            return True
+    now = [T0]
+    desk = GroupDesk(M(), clock=lambda: now[0], scheduler=lambda s, fn: timers.append(fn),
+                     on_replied=lambda g, c, texts, first, reply, media=None: fwd.append((c, texts, reply)))
+    settings._overrides['CUSTOMER_ACK_MODE'] = 'ai'
+    desk.ack_writer = lambda ctx, new: 'AI 不该被调用'
+    desk.on_message(GN, 'ada', '绵羊油发货了吗')
+    now[0] += 40
+    assert timers[-1]() == 'skip:quiet' and sent == []         # 不急：不出声、不问 AI
+    assert fwd == [('ada', ['绵羊油发货了吗'], None)]            # 不出声也转给值班同事
+    recheck = timers[-1]                                         # 10 分钟后再看一次
+    desk.ack_writer = lambda ctx, new: '不回复'
+    now[0] += 600
+    assert recheck() == 'skip:ai' and len(fwd) == 1             # 再看时不再转
+    desk.on_message(GN, 'ada', '好的谢谢')
+    now[0] += 40
+    timers[-1]()
+    assert len(fwd) == 1                                         # 「好的谢谢」不转
+    assert trivial(['嗯嗯', '[表情：OK]']) and not trivial(['好的，那明天发吧'])
+    # 客户急了，AI 回了：不 @、去掉模型自己写的 @
+    got = {}
+
+    def writer(ctx, new):
+        got['ctx'] = ctx
+        return '@ada 我查下哈'
+    desk.ack_writer = writer
+    now[0] += 100
+    desk.on_message(GN, 'ada', '人呢？？')
+    now[0] += 40
+    assert timers[-1]() == 'ai_reply' and sent[-1] == (GN, '我查下哈', None)
+    assert any(c.startswith('【现在的情况】') and '看起来有点急' in c for c in got['ctx'])
+
+
+def test_style_examples_skip_bot_lines(tmp_path):
+    f = Fake()
+    f.items = [it(1, 'ada', '奶粉到了吗', T0), it(2, '悉尼:喵喵生活管家', '明天到哈', T0 + 60),
+               it(3, '', '我看下哈', T0 + 120, me=True), it(4, '', '收到，我帮您确认一下，稍等～', T0 + 180, me=True),
+               it(5, '', '在的 等我下', T0 + 240, me=True)]
+    mem = make(f, tmp_path)
+    mem.record_bot_send(GN, '在的 等我下')                         # 机器人发过的
+    scan(mem, T0 + 240)
+    mem.step()
+    rec = open(os.path.join(GM.group_dir(GN, mem.root), '聊天记录', '2026-12.md'), encoding='utf-8').read()
+    assert '我方（自动回复）：在的 等我下' in rec
+    assert mem.style_examples(GN) == ['明天到哈', '我看下哈']      # 客服腔、自动回复都不当例子
+
+
+def test_model_client_slots(monkeypatch):
+    from assistant import integration
+    chat = object()
+    factory = lambda: (chat, 'chat-model')
+    assert integration.model_client('ack', factory) == (chat, 'chat-model')
+    settings._overrides['CUSTOMER_ACK_MODEL'] = 'qwen3-8b'
+    assert integration.model_client('ack', factory) == (chat, 'qwen3-8b')   # 只换模型名
+    settings._overrides['GROUP_MEMORY_BASE_URL'] = 'http://192.168.1.10:8080/v1/chat/completions'
+    settings._overrides['GROUP_MEMORY_MODEL'] = 'qwen3-8b'
+    client, model = integration.model_client('memory', factory)
+    assert client is not chat and model == 'qwen3-8b'
+    assert str(client.base_url).rstrip('/') == 'http://192.168.1.10:8080/v1'
+    assert integration.no_think_suffix('Qwen3-8B') and not integration.no_think_suffix('deepseek-chat')
