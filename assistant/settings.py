@@ -228,6 +228,8 @@ DEFAULTS = {
     # 2026-12-05 用户要求从 15 改 40、配置页可改；0 = 从不先回「稍等」。旧键 COLLEAGUE_ACK_DELAY_SECONDS（15）
     # 已写进各人 config.py，所以换新键名
     'COLLEAGUE_ACK_AFTER_SECONDS': 40,
+    # 同事的记事本附进任务时最多带多少字（超过只带最新的，告诉专家全文在 记事本.md）
+    'COLLEAGUE_NOTEBOOK_INLINE_CHARS': 4000,
     'COLLEAGUE_ACK_MESSAGES': ['好的，稍等', '收到，稍等一下', '稍等，我看看', '好，马上'],
     # WorkBuddy 数据目录，留空 = C:\Users\<你>\.workbuddy
     'WORKBUDDY_HOME': '',

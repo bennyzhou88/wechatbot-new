@@ -19,7 +19,7 @@ import shutil
 import threading
 import uuid
 
-from . import settings, workbuddy
+from . import notebook, settings, workbuddy
 from . import workbuddy_experts as X
 from .customer import strip_timestamp
 
@@ -38,6 +38,7 @@ _TONE = ('（说明：这是同事{who}在微信上发来的，你的答复会�
 
 
 MATERIAL_DIRS = ('群资料', '员工群资料')
+SHARED_BOOK = '全公司'           # 和 group_at.SHARED 一样：全公司共用的记事本放在这个人名下
 _PASSIVE = ('（你在这个员工群里旁听，上面是群里的新消息。只有当有人在问问题、需要帮忙、'
             '或者有你能做的事时才回复，回复会直接发到群里；只是闲聊、打招呼、附和、通知、发资料就不要出声，'
             '这时只输出「不回复」三个字，别的什么都不要写。群里发的资料都会存进「员工群资料」，以后用得上。）')
@@ -185,6 +186,8 @@ class ColleagueDesk:
             d = self._current_expert(who)
             out.text('好的，换个新话题。' + (f'接下来交给{d["name"]}。' if d else ''))
             return
+        if self._note_command(who, text, out, speaker):
+            return
         expert, rest = self._pick(text)
         if expert:
             with self._lock:
@@ -207,6 +210,45 @@ class ColleagueDesk:
             return
         return self._run(who, p, rest, out, speaker, context, extra_files, expert=expert)
 
+    # ------------------------------------------------------------ 记事本（2026-12-05 用户要求）
+    def _books(self, who):
+        """(这个人的记事本, 公司记事本)；本来就是全公司的（群里 @、员工群）时公司那本是 None。"""
+        own = notebook.path(self.work_dir(who))
+        shared = notebook.path(self.work_dir(SHARED_BOOK))
+        return own, (None if os.path.abspath(own) == os.path.abspath(shared) else shared)
+
+    def _note_command(self, who, text, out, speaker):
+        cmd = notebook.command(text)
+        if not cmd:
+            return False
+        act, to_shared, arg = cmd
+        own, shared = self._books(who)
+        book = (shared or own) if to_shared else own
+        title = '公司记事本' if (to_shared or shared is None) else '你的记事本'
+        if act == 'list':
+            msg = notebook.list_text(book, title)
+            if not to_shared and shared and notebook.entries(shared):
+                msg += f'\n（公司记事本还有 {len(notebook.entries(shared))} 条，发「公司记事本」看）'
+            out.text(msg)
+        elif act == 'del':
+            gone = notebook.remove(book, arg)
+            out.text(f'好，{title}第 {arg} 条删掉了：{notebook._content(gone)}' if gone
+                     else f'{title}里没有第 {arg} 条，发「{"公司记事本" if title == "公司记事本" else "记事本"}」看看。')
+        else:
+            by = speaker if book != own or shared is None else ''
+            n = notebook.add(book, arg, by=by)
+            out.text(f'好，记下了（{title}第 {n} 条）')
+        log.info('[助理] %s 记事本：%s %s', speaker, act, (arg if act != 'list' else title))
+        return True
+
+    def _save_notes(self, who, notes, speaker):
+        own, shared = self._books(who)
+        for to_shared, body in notes:
+            book = (shared or own) if to_shared else own
+            by = speaker if book != own or shared is None else ''
+            n = notebook.add(book, body, by=by)
+            log.info('[助理] 专家记下（%s 第 %d 条）：%s', '公司' if book != own else who, n, body[:60])
+
     def _run(self, who, p, rest, out, speaker, context, extra_files, expert=None, passive=False):
         if expert is None:
             expert = self._current_expert(who)
@@ -223,6 +265,12 @@ class ColleagueDesk:
                 f'- {os.path.basename(f)}' for f in files)
         if context:
             prompt += '\n\n' + context
+        own, shared = self._books(who)
+        block = notebook.prompt_block(own, shared, copy_to=self.work_dir(who),
+                                      own_title='记事本' if shared else '公司记事本')
+        if block:
+            prompt += '\n\n' + block
+        prompt += '\n\n' + notebook.NOTE_HINT.format(shared=notebook.SHARED_HINT if shared else '；')
         prompt += '\n\n' + _TONE.format(who=speaker)
         if passive:
             prompt += '\n\n' + _PASSIVE
@@ -266,7 +314,14 @@ class ColleagueDesk:
             p['sessions'][key] = sid
             p['pending_files'] = []
             self._save()
-        reply = (res.get('text') or '').strip()
+        reply, notes = notebook.take_notes((res.get('text') or '').strip())
+        if notes:
+            try:
+                self._save_notes(who, notes, speaker)
+            except Exception as e:
+                log.warning('[助理] 写记事本失败：%s', e)
+            if not reply and not passive:
+                reply = '好，记下了'
         if passive and is_silent(reply):
             log.info('[助理] %s：专家看过新消息，不用回', speaker)
             return
@@ -274,7 +329,8 @@ class ColleagueDesk:
             out.text(reply[i:i + _MAX_CHUNK])
         for f in res.get('files') or []:
             # 群聊天的存档（群资料、员工群资料）是机器人自己放的，不是专家做的成品
-            if f in files or f in extra_files or _is_material(f):
+            if f in files or f in extra_files or _is_material(f) \
+                    or os.path.basename(f) in (notebook.NAME, notebook.SHARED_COPY):
                 continue
             out.file(f)
 
