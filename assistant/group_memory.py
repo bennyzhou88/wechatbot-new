@@ -148,6 +148,104 @@ def tidy(profile, max_customers=25):
 
 _AT_HEAD = re.compile(r'^(?:@[^\s @]{1,40}[  ]+)+')
 BOT_WHO = '我方（自动回复）'
+_ITEM_DATE = re.compile(r'(?:(\d{4})[-/.年])?(\d{1,2})[-/.月](\d{1,2})日?')
+STAFF_MARK = '（员工）'
+
+
+def _norm_name(s):
+    return ''.join(str(s or '').replace('：', ':').replace(STAFF_MARK, '').split())
+
+
+def _item_date(line, now):
+    """「进行中的事」一行开头的日期（2026-11-09 / 11-09 / 11月9日）；没写年份按今年，比今天还晚就算去年。"""
+    m = _ITEM_DATE.search(line.lstrip('-*· ')[:16])
+    if not m:
+        return None
+    today = dt.date.fromtimestamp(now)
+    try:
+        d = dt.date(int(m.group(1) or today.year), int(m.group(2)), int(m.group(3)))
+    except ValueError:
+        return None
+    if not m.group(1) and d > today + dt.timedelta(days=1):
+        d = d.replace(year=d.year - 1)
+    return d
+
+
+def _sections(profile):
+    """[(标题行或 None, [内容行…]), …]"""
+    out = [(None, [])]
+    for line in (profile or '').splitlines():
+        if line.lstrip().startswith('#'):
+            out.append((line, []))
+        else:
+            out[-1][1].append(line)
+    return out
+
+
+def _heading_is(head, title):
+    return bool(head) and head.strip().lstrip('#').replace(' ', '') == title
+
+
+def clean(profile, now, staff=(), open_days=None):
+    """小模型整理出的档案再用代码收拾一遍（测试机实测的毛病）：
+    ① 「进行中的事」里超过 open_days 天的旧事去掉（模型常把几个月前「等客户确认」一直留着），一条不剩写「无」；
+    ② 「客户」里不许有员工（名字带「（员工）」、员工名单里的、我方）；
+    ③ 「负责的同事」里混进来的客户（客户里有、又不是员工）去掉；
+    ④ 每一段里一模一样的行只留一行。"""
+    if not profile:
+        return profile or ''
+    if open_days is None:
+        open_days = settings.get_float('GROUP_MEMORY_OPEN_DAYS')
+    staff_n = {_norm_name(s) for s in (staff or ()) if _norm_name(s)}
+    cutoff = dt.date.fromtimestamp(now) - dt.timedelta(days=max(0, int(open_days or 0)))
+    secs = _sections(profile)
+
+    def is_staff_text(text):
+        head = text.lstrip('-*· ').strip()
+        n = _norm_name(head)
+        return (bool(re.match(r'^[^，,；;]{0,40}（员工）[：:]', head)) or n.startswith('我方')
+                or any(n.startswith(s + ':') or n == s for s in staff_n))
+
+    customers = set()
+    for head, body in secs:
+        if _heading_is(head, '客户'):
+            keep = []
+            for ln in body:
+                m = _CUSTOMER_LINE.match(ln.strip())
+                if m and is_staff_text(ln):
+                    continue
+                if m:
+                    customers.add(_norm_name(m.group(1)))
+                keep.append(ln)
+            body[:] = keep
+    for head, body in secs:
+        if _heading_is(head, '进行中的事') and open_days:
+            keep = [ln for ln in body
+                    if not (ln.strip() and (_item_date(ln, now) or cutoff) < cutoff)]
+            if not any(ln.strip() for ln in keep):
+                keep = ['无']
+            body[:] = keep
+        elif _heading_is(head, '负责的同事'):
+            for k, ln in enumerate(body):
+                parts = [p.strip() for p in re.split(r'[、，,；;]', ln) if p.strip()]
+                good = [p for p in parts if STAFF_MARK in p or _norm_name(p) in staff_n
+                        or _norm_name(p) not in customers]
+                if parts and len(good) != len(parts):
+                    body[k] = '、'.join(good) or '（不确定）'
+        seen, keep = set(), []
+        for ln in body:
+            key = ln.strip()
+            if key and key in seen:
+                continue
+            seen.add(key)
+            keep.append(ln)
+        body[:] = keep
+    out = []
+    for head, body in secs:
+        if head is not None:
+            out.append(head)
+        out.extend(body)
+    return '\n'.join(out).strip()
 # 以前机器人发的话（还没开始记「哪些是机器人发的」之前）大多是这种客服腔：不拿来当同事口气的例子
 _BOTTY = re.compile(r'稍等|核实|确认一下|帮您|为您|您好|亲[，,~～！!]|～|~')
 
@@ -523,7 +621,7 @@ class GroupMemory:
                 '\n\n请输出更新后的完整档案。')
         t0 = time.time()
         try:
-            out = tidy(strip_think(self.summarize(load_prompt(), user)))
+            out = self._clean(tidy(strip_think(self.summarize(load_prompt(), user))))
             if len(out) < 20:
                 raise ValueError('模型返回的内容太短：%r' % out[:50])
         except Exception as e:
@@ -556,10 +654,22 @@ class GroupMemory:
                  time.time() - t0, len(rest))
 
     # ------------------------------------------------------------ 给别人用
+    def _clean(self, text):
+        try:
+            staff = self.staff() or ()
+        except Exception:
+            staff = ()
+        try:
+            return clean(text, self.clock(), staff)
+        except Exception as e:  # 收拾失败就用原样，不能因为这个丢档案
+            log.warning('[助理] 收拾客户群档案出错（用原样）：%s', e)
+            return text
+
     def profile(self, name):
+        """档案（读的时候也收拾一遍：过了期的「进行中的事」不再给前台/值班同事/专家看）。"""
         try:
             with open(os.path.join(group_dir(name, self.root), PROFILE), 'r', encoding='utf-8') as f:
-                return f.read().strip()
+                return self._clean(f.read().strip())
         except OSError:
             return ''
 

@@ -32,6 +32,7 @@ import logging
 import os
 import re
 import sqlite3
+import threading
 import time
 
 # 拟人节奏（防风控）。wechatauto 的每次点击/按键/发送都走 wechatauto.rhythm：
@@ -72,6 +73,55 @@ from wechatauto.param import WxResponse
 from wechatauto import wxlog
 
 from drivers.base import install_wechatauto_lock, ui_operation
+
+
+def _install_db_replace_retry():
+    """wechatauto 刷新解密副本时用 os.replace 覆盖旧副本；别的线程正开着旧副本时 Windows 会报
+    [WinError 5] 拒绝访问（测试机日志「读取聊天记录失败 … message_0.db.xxx.tmp -> message_0.db」）。
+    这里包一层：撞上就清掉这次的中间文件、稍等重试一次；还不行就先用上一份副本（可能少最近几秒的消息），
+    下次读库会再刷新。"""
+    try:
+        from wechatauto import db as _wdb
+        cls = _wdb.WeChatDB
+        orig = cls._open_unlocked
+    except Exception:
+        return
+    if getattr(orig, "_wb_retry", False):
+        return
+
+    def _cleanup(dst):
+        for p in glob.glob(dst + ".%d.%x.tmp*" % (os.getpid(), threading.get_ident())):
+            try:
+                os.remove(p)
+            except OSError:
+                pass
+
+    def _open_unlocked(self, rel):
+        dst = os.path.join(self.workdir, rel.replace(os.sep, "__"))
+        try:
+            return orig(self, rel)
+        except PermissionError:
+            _cleanup(dst)
+            time.sleep(0.5)
+        try:
+            return orig(self, rel)
+        except PermissionError as e:
+            _cleanup(dst)
+            if not os.path.exists(dst):
+                raise
+            log.debug("解密副本被占用，先用上一份副本（%s）：%s", rel, e)
+            conn = sqlite3.connect("file:%s?mode=ro" % dst, uri=True)
+            conn.row_factory = sqlite3.Row
+            tf = getattr(_wdb, "_sqlite_text_factory", None)
+            if tf is not None:
+                conn.text_factory = tf
+            return conn
+
+    _open_unlocked._wb_retry = True
+    cls._open_unlocked = _open_unlocked
+
+
+_install_db_replace_retry()
 
 # wechatauto 的 @uilock 换成跨程序的命名互斥量：两套微信小秘（各管一个号）不会同时抢鼠标/剪贴板
 install_wechatauto_lock()
@@ -1088,7 +1138,9 @@ class WxMessage:
             and self.local_id is not None
         ):
             try:
-                p = self._media.download_image(self._chat._wxid, self.local_id)
+                # 带分片：local_id 在不同分片里会重号（测试机实测「local_id=7 在 2 个分片都有」）
+                p = self._media.download_image(self._chat._wxid, self.local_id,
+                                               shard=self._shard())
                 if p:
                     return p
             except Exception as e:
@@ -1130,8 +1182,11 @@ class WxMessage:
             log.warning("查找收到的文件失败 (%s): %s", name, e)
             return None
 
+    def _shard(self):
+        return (self._row or {}).get("shard") if isinstance(self._row, dict) else None
+
     def _download_thumbnail(self):
-        row = self._db.get_message_row(self._chat._wxid, self.local_id)
+        row = self._db.get_message_row(self._chat._wxid, self.local_id, shard=self._shard())
         if not row:
             return None
         md5 = self._media._img_md5(row)

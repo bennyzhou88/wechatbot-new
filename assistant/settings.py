@@ -112,6 +112,8 @@ DEFAULTS = {
     'GROUP_MEMORY_MODEL': '',
     # 机器人代答时带最近几句聊天
     'GROUP_MEMORY_CONTEXT_LINES': 20,
+    # 档案「进行中的事」超过几天没动静就当办完了（读档案时去掉）；0 = 不去
+    'GROUP_MEMORY_OPEN_DAYS': 14,
     # 任何群里自己人（工作同事、领导、值班同事、群员工名单）@机器人：交给专家或设提醒（v2026.12.4.3）
     'GROUP_AT_ENABLE': True,
     # 配置页「模型服务商」：服务商库（名字、地址、Key、模型列表），见 model_providers.py（v2026.12.4.7）

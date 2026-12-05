@@ -278,3 +278,51 @@ def test_model_client_slots(monkeypatch):
     assert client is not chat and model == 'qwen3-8b'
     assert str(client.base_url).rstrip('/') == 'http://192.168.1.10:8080/v1'
     assert integration.no_think_suffix('Qwen3-8B') and not integration.no_think_suffix('deepseek-chat')
+
+
+def test_clean_drops_stale_items_staff_customers_and_dups():
+    prof = ('# 客户档案：群\n## 负责的同事\n主客服（员工）、悉尼:喵喵生活管家（员工）、记得\n\n## 客户\n'
+            '- 记得：买奶粉，电话 145\n- 悉尼：喵喵生活管家（员工）：买奶粉\n- 我方：报价\n'
+            '- 张三：问价，主客服（员工）已回\n\n## 进行中的事\n'
+            '- 2026-11-09 记得：问单号，等确认\n- 11月30日 张三：问价，等报价\n- 12-04 记得：下单，等发货\n'
+            '- 没写日期的事\n## 注意事项\n- 不用145\n- 不用145\n## 最近聊天要点\n- 11-09 聊过\n')
+    now = time.mktime((2026, 12, 5, 15, 0, 0, 0, 0, -1))
+    out = GM.clean(prof, now, ['悉尼:喵喵生活管家', '主客服'], open_days=14)
+    assert '主客服（员工）、悉尼:喵喵生活管家（员工）\n' in out          # 客户「记得」从负责的同事里去掉
+    assert '- 记得：买奶粉' in out and '- 张三：问价，主客服（员工）已回' in out
+    assert '喵喵生活管家（员工）：买奶粉' not in out and '- 我方' not in out
+    assert '2026-11-09' not in out                                        # 超过 14 天
+    assert '11月30日 张三' in out and '12-04 记得' in out and '没写日期的事' in out
+    assert out.count('不用145') == 1
+    assert '- 11-09 聊过' in out                                          # 别的段不按日期删
+    only_old = GM.clean('## 进行中的事\n- 2026-09-01 甲：等确认\n## 注意事项\n无', now, (), open_days=14)
+    assert '## 进行中的事\n无' in only_old
+    assert GM.clean(prof, now, (), open_days=0).count('2026-11-09') == 1  # 0 = 不去旧事
+
+
+def test_wxbot_db_replace_retry(tmp_path, monkeypatch):
+    import sqlite3
+    pytest.importorskip('wechatauto')
+    import wxbot
+    from wechatauto import db as wdb
+    calls = []
+    dst = tmp_path / 'message__message_0.db'
+    sqlite3.connect(str(dst)).close()
+
+    class FakeDB:
+        workdir = str(tmp_path)
+
+    def boom(self, rel):
+        calls.append(rel)
+        raise PermissionError(5, '拒绝访问')
+
+    boom._wb_retry = False
+    monkeypatch.setattr(wdb.WeChatDB, '_open_unlocked', boom)
+    monkeypatch.setattr(wxbot.time, 'sleep', lambda s: None)
+    wxbot._install_db_replace_retry()
+    conn = wdb.WeChatDB._open_unlocked(FakeDB(), 'message__message_0.db')
+    assert len(calls) == 2 and conn is not None                           # 重试一次，再用旧副本
+    conn.close()
+    os.remove(dst)
+    with pytest.raises(PermissionError):                                  # 没有旧副本就照样报错
+        wdb.WeChatDB._open_unlocked(FakeDB(), 'message__message_0.db')

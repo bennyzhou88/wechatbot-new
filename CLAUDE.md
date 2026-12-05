@@ -146,6 +146,7 @@
   - 两边同时改同一个文件会生成 `*.sync-conflict-*` 副本（不要提交）。
   - 本机 `.stignore`（Syncthing 不同步它本身）排除了 `.git`、`__pycache__`、`.pytest_cache`、`*.lock`、`AGENTS.md`。
   - **机器人日志**：v2026.12.2.6 起写到 `workspace/logs/bot_YYYYMMDD.log`（按天、留 14 天），同步过来直接读，不用用户截图。
+  - 2026-12-05 起测试机（Lenovo）程序文件夹**反向单向同步**到本机 `D:\AI工作区\Lenovo测试机\wechatbot`（只读参考，别在里面改）。但测试机那边 `.stignore` 忽略了 `/config.py`、`/workspace`，所以这里**没有** config.py、workspace（日志、客户群资料都不在）；`wechatauto_logs/` 有。要看日志得在测试机单独共享 `workspace` 子文件夹（发送）→ 本机 `D:\AI工作区\Lenovo测试机\workspace`（接收）。
 
 ## WorkBuddy 混合架构（2026-12-01 本地会话）
 - 用户决定：机器人负责收发与分派、轻任务（订单填表、日程）自己做；重型任务（PPT、做图、复杂文件、网页操作）交给 WorkBuddy。
@@ -241,6 +242,14 @@
 - 像真人：新提示词 `prompts/客户群应答.md`（私聊仍用 `客服应答.md`），`make_ack_writer(prompt=, ask=)`；context 开头「【」块：档案、`STYLE_HINT` 同事口气例句（`GroupMemory.style_examples`：这个群记录里「（员工）」的话 + 「我方」真人说的，排除 `bot_sent.json` 里机器人发过的和 `_BOTTY` 客服腔，不够 6 句从别的客户群补，缓存 10 分钟）、【现在的情况】。`GroupMemory.record_bot_send` 挂在 `BotMessenger.on_sent`，记录里机器人发的写「我方（自动回复）」。回复去掉开头 @。本机 Qwen3 试：急/等久时回「绵羊油是吧，我看下哈」「嗯嗯 800g那个我问下」，「好的谢谢」不回复，0.2～0.4 秒。
 - 模型分开：`integration.MODEL_SLOTS` / `model_client(slot)`：ack = `CUSTOMER_ACK_BASE_URL/API_KEY/MODEL`，memory = `GROUP_MEMORY_BASE_URL/API_KEY/MODEL`；地址空 = 用 Chat 模型的 client（模型名填了就换），地址填了按 (地址, Key) 缓存 OpenAI client；动态读，改完立即生效。配置页「微信与模型」下「客服应答模型」「档案整理模型」（`.model-slot` 共用脚本，`/model_slot` GET/POST，Key 打码、带 * 不改；获取模型/测试走 `/list_models` `/test_model`，地址空时用 Chat 的地址和 `DEEPSEEK_API_KEY`）；`model_providers.SLOTS` 也加了 ack / memory。`/test_model` 对 qwen3 加 /no_think。
 - ⏳ 没在真实客户群跑过。
+
+## 测试机实测后修（2026-12-05，v2026.12.5.2）
+- 测试机实测客户群记忆、少出声都跑通（喵261 客户发地址+订单，先转 Heidi，10 分钟没人理才回「雅培那个我看看」）。
+- 档案毛病：「进行中的事」留着几个月前的「等客户确认」；喵5555 把员工「悉尼：喵喵生活管家（员工）」写成客户、客户「记得」写进负责的同事。`group_memory.clean(profile, now, staff, open_days)`：去掉超过 `GROUP_MEMORY_OPEN_DAYS`（14，0=不去）天的进行中事项（行首日期 2026-11-09 / 11-09 / 11月9日，没日期的留着），一条不剩写「无」；「客户」里名字带「（员工）」/员工名单/我方的行删掉；「负责的同事」里是客户又不是员工的删掉；每段完全相同的行去重。整理写入时和 `GroupMemory.profile()` 读的时候都跑（所以旧档案不用重整理）。提示词也加了两条。
+- 转给值班同事的图片：`BotMessenger.media_file` 用 `DownloadItemMedia(prefer_full=True)`（以前发的是 _thumb）。
+- `WxMessage.download` / `_download_thumbnail` 带 `shard`（日志「local_id=7 在 2 个分片都有」）。
+- 「拒绝访问」读库：wechatauto `_open_unlocked` 里 `os.replace(tmp, dst)` 撞上别的线程开着 dst。`wxbot._install_db_replace_retry()` 包一层：PermissionError → 清掉这次的 tmp、0.5 秒后重试一次 → 还不行用旧副本只读打开（没有旧副本就照样抛）。
+- 测试机识图模型 429「RPM limit exceeded」，要用户换模型（没改代码）。
 
 ## 性能（2026-12-04 用户要求，v2026.12.4.1）
 - 实测 CodeBuddy 只回一个字也要 7～8 秒（偶尔 29 秒），是它自己的启动+模型，代码改不了。同事消息默认合并等 20 秒（配置页每人可改）。

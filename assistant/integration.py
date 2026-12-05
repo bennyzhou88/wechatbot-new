@@ -89,7 +89,10 @@ class BotMessenger:
         if fn is None:
             return None
         try:
-            return fn(who, item, save_dir=settings.work_dir('customer_media'))
+            try:  # 图片本机有大图就发大图（测试机实测转给值班同事的是缩略图）
+                return fn(who, item, save_dir=settings.work_dir('customer_media'), prefer_full=True)
+            except TypeError:  # 旧版 wxbot 没有 prefer_full
+                return fn(who, item, save_dir=settings.work_dir('customer_media'))
         except Exception as e:
             log.warning('[助理] 取 %s 的附件失败：%s', who, e)
             return None
