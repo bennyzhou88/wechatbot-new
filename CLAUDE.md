@@ -251,6 +251,16 @@
 - 「拒绝访问」读库：wechatauto `_open_unlocked` 里 `os.replace(tmp, dst)` 撞上别的线程开着 dst。`wxbot._install_db_replace_retry()` 包一层：PermissionError → 清掉这次的 tmp、0.5 秒后重试一次 → 还不行用旧副本只读打开（没有旧副本就照样抛）。
 - 测试机识图模型 429「RPM limit exceeded」，要用户换模型（没改代码）。
 
+## 客户群记忆全量整理（2026-12-05 用户要求，v2026.12.5.4）
+- 用户选：已整理过的群从头重新整理（不是只补更早的）；档案 3000 字、每位客户地址/电话各留最近 5 个；每段歇 10 秒、群里有人说话先让路。
+- `GROUP_MEMORY_BACKFILL_DAYS` = 0 表示全部（DEFAULTS 改成 0；各人 config.py 里已写 90，要在配置页改成 0）；全量时上限 `GROUP_MEMORY_FULL_MAX_ROWS`（200000），按天时仍用 `BACKFILL_MAX_ROWS`。
+- 分页读：`wxbot.GetRecentItems(offset=)` → `db.get_messages(limit, offset)`（从最新往前跳 offset 条）。`GroupMemory.backfill` 一次一页（`BACKFILL_PAGE` 1000），进度存 state 的 `bf`（since/offset/last/keys/count/page/oldest），每页写 `<群>/.读历史/pNNNNN.json`（[key, 行]）；读到空页才拼：页倒序、按 `_key` 去重（读的时候来新消息会让后面的页错几条），第一页以后比第一页最新时间还新的丢掉（之后 pull 读）。读失败 retry_at 5 分钟（以前补历史没看 retry_at，会死循环重试）。开发机真实大群：7 页 5725 条到 2024-08-21，每 1000 条约 60 秒，页间重复 1 条已去。
+- 重新整理（rebuild，`requests.json` 的 rebuild 支持 `'*'`）且有旧档案、读到了历史 → `shadow`：整理写 `档案.重建中.md`（`PROFILE_NEW`），`profile()` 仍读旧 `档案.md`；待整理清空时 os.replace 换上。重读期间新消息追加进同一个待整理，所以新档案也包含。一条历史都没读到就不动旧档案。
+- 节奏：`_loop` 每次 summarize 后歇 `GROUP_MEMORY_REST_SECONDS`（10），读历史每页歇 0.5 秒；任何客户群 `seen` 在 `GROUP_MEMORY_BUSY_PAUSE_SECONDS`（60）秒内就不整理（pull/读历史照做）。
+- `cap_contacts`：「客户」行里 收货人/地址、电话… 按「、」分只留最后 `GROUP_MEMORY_MAX_ADDRESSES`（5）个，在 `clean()` 里做。提示词改 3000 字、新地址写后面。
+- 配置页：天数 0～3650（0 = 全部，以前 `or 90` 会把 0 显示成 90）、「全部重新整理」按钮、进度（已读 N 条读到哪天 / 重新整理中还有 N 条已整理到哪天）。state 新字段 `done_to`、`shadow`、`bf`。
+- ⏳ 没在机器人电脑上跑过全量。
+
 ## 性能（2026-12-04 用户要求，v2026.12.4.1）
 - 实测 CodeBuddy 只回一个字也要 7～8 秒（偶尔 29 秒），是它自己的启动+模型，代码改不了。同事消息默认合并等 20 秒（配置页每人可改）。
 - `check_inactive_users` 以前在任何消息发送中（`is_sending_message`）都不分派；现在 `integration.takes_batch(who)` 为真（助理处理的角色）就不等，助理本来就在后台线程里处理，发送仍排队。

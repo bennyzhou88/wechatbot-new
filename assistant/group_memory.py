@@ -24,6 +24,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import threading
 import time
 
@@ -34,6 +35,9 @@ log = logging.getLogger('assistant.group_memory')
 
 ROOT_PARTS = ('colleagues', '全公司', '客户群资料')
 PROFILE = '档案.md'
+PROFILE_NEW = '档案.重建中.md'        # 重新整理时新档案先写这里，整理完再换掉旧的
+PAGES_DIR = '.读历史'                  # 分页读历史的中间文件，读完就删
+BACKFILL_PAGE = 1000
 QUEUE = '待整理.txt'
 STATE = 'state.json'
 BOT_SENT = 'bot_sent.json'
@@ -61,7 +65,7 @@ _FALLBACK_PROMPT = """你是公司客服团队的记录员，负责维护一个�
 
 规则：只写聊天里明确出现的事实，不猜、不编；拿不准是谁说的就写「不确定」。
 「我方」是我们自己的号，标了「（员工）」的是我们的同事，其他人是客户。
-整份档案不超过 1500 字，只输出档案本身。"""
+整份档案不超过 3000 字；每位客户的地址、电话各最多留最近的 5 个，新的写在后面。只输出档案本身。"""
 
 
 def root_dir(work_root=None):
@@ -186,7 +190,28 @@ def _heading_is(head, title):
     return bool(head) and head.strip().lstrip('#').replace(' ', '') == title
 
 
-def clean(profile, now, staff=(), open_days=None):
+_CONTACT_PART = re.compile(r'^(\s*(?:收货人[/／]?地址|收货人|收货地址|地址|电话|手机号?|联系电话)\s*[：:])(.*)$')
+
+
+def cap_contacts(line, n):
+    """客户行里「收货人/地址：A、B、C…」「电话：…」只留最后 n 个（模型把新的写在后面；全量整理后地址会很多）。"""
+    if not n or n <= 0:
+        return line
+    m = re.match(r'^(\s*[-*·]\s*[^：:]{1,40}[：:])(.*)$', line)
+    if not m:
+        return line
+    parts = re.split(r'([，,；;])', m.group(2))
+    for i in range(0, len(parts), 2):
+        pm = _CONTACT_PART.match(parts[i])
+        if not pm:
+            continue
+        vals = [v for v in re.split(r'[、]', pm.group(2)) if v.strip()]
+        if len(vals) > n:
+            parts[i] = pm.group(1) + '、'.join(vals[-n:])
+    return m.group(1) + ''.join(parts)
+
+
+def clean(profile, now, staff=(), open_days=None, max_contacts=None):
     """小模型整理出的档案再用代码收拾一遍（测试机实测的毛病）：
     ① 「进行中的事」里超过 open_days 天的旧事去掉（模型常把几个月前「等客户确认」一直留着），一条不剩写「无」；
     ② 「客户」里不许有员工（名字带「（员工）」、员工名单里的、我方）；
@@ -196,6 +221,8 @@ def clean(profile, now, staff=(), open_days=None):
         return profile or ''
     if open_days is None:
         open_days = settings.get_float('GROUP_MEMORY_OPEN_DAYS')
+    if max_contacts is None:
+        max_contacts = int(settings.get_float('GROUP_MEMORY_MAX_ADDRESSES'))
     staff_n = {_norm_name(s) for s in (staff or ()) if _norm_name(s)}
     cutoff = dt.date.fromtimestamp(now) - dt.timedelta(days=max(0, int(open_days or 0)))
     secs = _sections(profile)
@@ -216,6 +243,7 @@ def clean(profile, now, staff=(), open_days=None):
                     continue
                 if m:
                     customers.add(_norm_name(m.group(1)))
+                    ln = cap_contacts(ln, max_contacts)
                 keep.append(ln)
             body[:] = keep
     for head, body in secs:
@@ -368,6 +396,7 @@ class GroupMemory:
         self._bot_set = set(self._bot)
         self._examples = {}                 # 群名 -> (时间, [例句])
         self._wake = threading.Event()
+        self._did = ''
         self._stop = False
         self._thread = None
 
@@ -389,7 +418,9 @@ class GroupMemory:
                 continue
             try:
                 while not self._stop and self.step():
-                    pass                    # 还有活就接着干（每次一小步，新消息能插进来）
+                    # 还有活就接着干（每次一小步，新消息能插进来）；每整理完一段歇一会儿，读历史每页也稍歇
+                    self._rest(settings.get_float('GROUP_MEMORY_REST_SECONDS')
+                               if self._did == 'summarize' else 0.5)
             except Exception:
                 log.exception('[助理] 客户群记忆出错')
 
@@ -436,18 +467,28 @@ class GroupMemory:
         for u, st in groups:
             if st.get('backfilled') and (st.get('seen') or 0) > (st.get('last_time') or 0):
                 self.pull(u)
-        # ② 补历史：一次一个群
+        now = self.clock()
+        # ② 补历史：一次一页
         for u, st in groups:
-            if not st.get('backfilled'):
+            if not st.get('backfilled') and now >= (st.get('retry_at') or 0):
+                self._did = 'backfill'
                 self.backfill(u)
                 return True
-        # ③ 整理：一次一段
-        now = self.clock()
+        # ③ 整理：一次一段。哪个客户群刚有人说话就先等一会儿，模型先给机器人回客户用
+        busy = settings.get_float('GROUP_MEMORY_BUSY_PAUSE_SECONDS')
+        if busy > 0 and any(0 <= now - (st.get('seen') or 0) < busy for _u, st in groups):
+            return False
         for u, st in groups:
             if self._due(st, now):
+                self._did = 'summarize'
                 self.summarize_step(u)
                 return True
         return False
+
+    def _rest(self, seconds):
+        end = time.time() + max(0.0, seconds)
+        while not self._stop and time.time() < end:
+            time.sleep(min(0.5, max(0.0, end - time.time())))
 
     def _handle_requests(self):
         path = os.path.join(self.root, REQUESTS)
@@ -461,9 +502,11 @@ class GroupMemory:
         with self._lock:
             for u, st in self._state.items():
                 name = st.get('name')
-                if name in (data.get('rebuild') or []):
+                if name in (data.get('rebuild') or []) or '*' in (data.get('rebuild') or []):
                     st['backfilled'] = False
                     st['rebuild'] = True
+                    for k in ('bf', 'retry_at', 'shadow'):
+                        st.pop(k, None)
                 if name in (data.get('summarize') or []) or '*' in (data.get('summarize') or []):
                     st['force'] = True
                     st.pop('retry_at', None)
@@ -499,7 +542,8 @@ class GroupMemory:
             except OSError:
                 pass
 
-    def _render_items(self, items):
+    def _render_pairs(self, items):
+        """[(原项, (时间, 行))]，没内容的和机器人的固定应答语不要。"""
         staff = frozenset(self.staff() or ())
         bot = frozenset(self._bot_set)
         out = []
@@ -508,48 +552,116 @@ class GroupMemory:
                 continue                    # 机器人的固定应答语不记
             ln = render(it, staff, bot)
             if ln:
-                out.append((it.get('time') or 0, ln))
+                out.append((it, (it.get('time') or 0, ln)))
         return out
 
+    def _render_items(self, items):
+        return [pair for _it, pair in self._render_pairs(items)]
+
+    def _read_page(self, u, since, limit, offset):
+        """recent 的一页（offset = 从最新往前跳过几条）。老的 recent 不认 offset 时只能读第一页。"""
+        try:
+            return self.recent(u, since, limit, offset)
+        except TypeError:
+            if offset:
+                return []
+            return self.recent(u, since, limit)
+
     def backfill(self, u):
+        """补历史（v2026.12.5.4 起分页、可全量）：每次调用读一页（从最新往前 BACKFILL_PAGE 条），
+        读完一页就让出来（别的群的新消息照样追加）；读到头了再把各页按时间拼起来，写聊天记录和待整理。
+        GROUP_MEMORY_BACKFILL_DAYS = 0 表示有多早读多早（上限 GROUP_MEMORY_FULL_MAX_ROWS 条）。
+        重新整理（rebuild）且已有档案时：新档案先写在「档案.重建中.md」，旧档案照常给前台/同事/专家用，
+        全部整理完再换上（shadow）。"""
         with self._lock:
             st = dict(self._state.get(u) or {})
         name = st.get('name') or u
-        days = max(1.0, settings.get_float('GROUP_MEMORY_BACKFILL_DAYS'))
-        cap = max(100, int(settings.get_float('GROUP_MEMORY_BACKFILL_MAX_ROWS')))
-        since = int(self.clock() - days * 86400)
-        t0 = time.time()
-        try:
-            items = self.recent(u, since, cap) or []
-        except Exception as e:
-            log.warning('[助理] 客户群「%s」读历史失败：%s', name, e)
-            items = None
-        if items is None:
-            with self._lock:
-                self._state[u]['retry_at'] = self.clock() + 300
-            return
-        lines = self._render_items(items)
         d = group_dir(name, self.root)
+        pages_dir = os.path.join(d, PAGES_DIR)
+        days = settings.get_float('GROUP_MEMORY_BACKFILL_DAYS')
+        full = days <= 0
+        cap = max(100, int(settings.get_float('GROUP_MEMORY_FULL_MAX_ROWS' if full
+                                              else 'GROUP_MEMORY_BACKFILL_MAX_ROWS')))
+        bf = dict(st.get('bf') or {})
+        if not bf:
+            shutil.rmtree(pages_dir, ignore_errors=True)
+            bf = {'since': 0 if full else int(self.clock() - days * 86400), 'offset': 0, 'last': 0,
+                  'keys': [], 'count': 0, 'page': 0, 'oldest': 0, 't': 0.0}
+        limit = min(BACKFILL_PAGE, cap - bf['offset'])
+        t0 = time.time()
+        items = []
+        if limit > 0:
+            try:
+                items = self._read_page(u, bf['since'], limit, bf['offset']) or []
+            except Exception as e:
+                log.warning('[助理] 客户群「%s」读历史失败，5 分钟后再试：%s', name, e)
+                with self._lock:
+                    self._state[u].update(retry_at=self.clock() + 300, bf=bf)
+                self._save()
+                return
+        if bf['page'] == 0:
+            bf['last'] = max([it.get('time') or 0 for it in items] or [bf['since']])
+            bf['keys'] = [_key(it) for it in items if (it.get('time') or 0) == bf['last']]
+        else:   # 读的时候又来了新消息，后面的页会往后错几条：比第一页还新的不要（之后 pull 会读到）
+            items = [it for it in items if (it.get('time') or 0) <= bf['last']]
+        bf['t'] += time.time() - t0
+        if items:
+            rows = [(_key(it), ln) for it, (_ts, ln) in self._render_pairs(items)]
+            bf['page'] += 1
+            _write_text(os.path.join(pages_dir, 'p%05d.json' % bf['page']),
+                        json.dumps(rows, ensure_ascii=False))
+            bf['offset'] += limit
+            bf['count'] += len(items)
+            bf['oldest'] = min(it.get('time') or 0 for it in items)
+            with self._lock:
+                self._state[u]['bf'] = bf
+            self._save()
+            if bf['page'] % 10 == 0:
+                log.info('[助理] 客户群「%s」读历史中：已读 %d 条，读到 %s', name, bf['count'],
+                         dt.datetime.fromtimestamp(bf['oldest']).strftime('%Y-%m-%d'))
+            return
+        # 读到头了：各页从旧到新拼起来（页之间可能重叠几条，按 key 去重）
+        seen, lines = set(), []
+        try:
+            files = sorted(f for f in os.listdir(pages_dir) if f.endswith('.json'))
+        except OSError:
+            files = []
+        for fn in reversed(files):
+            for key, ln in _read_json(os.path.join(pages_dir, fn), []):
+                if key not in seen:
+                    seen.add(key)
+                    lines.append(ln)
         months = collections.OrderedDict()
-        for ts, ln in lines:
+        for ln in lines:
             months.setdefault(ln[1:8], []).append(ln)
         for month, lst in months.items():
             _write_text(os.path.join(d, '聊天记录', month + '.md'), '\n'.join(lst) + '\n')
-        _write_text(os.path.join(d, QUEUE), ''.join(ln + '\n' for _ts, ln in lines))
-        if st.get('rebuild') and os.path.exists(os.path.join(d, PROFILE)):
-            os.remove(os.path.join(d, PROFILE))
-        last = max([it.get('time') or 0 for it in items] or [since])
+        _write_text(os.path.join(d, QUEUE), ''.join(ln + '\n' for ln in lines))
+        # 一条历史都没读到就不动旧档案
+        shadow = bool(st.get('rebuild')) and bool(lines) and os.path.exists(os.path.join(d, PROFILE))
+        try:
+            os.remove(os.path.join(d, PROFILE_NEW))
+        except OSError:
+            pass
+        if st.get('rebuild') and lines and not shadow:
+            try:
+                os.remove(os.path.join(d, PROFILE))
+            except OSError:
+                pass
+        shutil.rmtree(pages_dir, ignore_errors=True)
         with self._lock:
             cur = self._state[u]
-            cur.update(backfilled=True, last_time=last, pending=len(lines), force=bool(lines),
-                       keys=[_key(it) for it in items if (it.get('time') or 0) == last], last_new=self.clock())
-            cur.pop('rebuild', None)
-            cur.pop('retry_at', None)
+            cur.update(backfilled=True, last_time=bf['last'], pending=len(lines), force=bool(lines),
+                       keys=bf['keys'], last_new=self.clock(), shadow=shadow, done_to='')
+            for k in ('rebuild', 'retry_at', 'bf'):
+                cur.pop(k, None)
             cur['error'] = ''
-            self._tail[name] = collections.deque(lines[-60:], maxlen=60)
+            self._tail[name] = collections.deque(((_line_ts(x), x) for x in lines[-60:]), maxlen=60)
         self._save()
-        log.info('[助理] 客户群「%s」读出 %d 天内 %d 条聊天（%.1f 秒），开始整理档案', name, int(days),
-                 len(lines), time.time() - t0)
+        log.info('[助理] 客户群「%s」读出%s %d 条聊天（%s 起，%.0f 秒），开始%s', name,
+                 '全部' if full else ' %d 天内' % int(days), len(lines),
+                 lines[0][1:11] if lines else '-', bf['t'],
+                 '重新整理（整理完之前旧档案照用）' if shadow else '整理档案')
 
     def pull(self, u):
         """读这个群上次之后的新消息，追加到聊天记录和待整理。"""
@@ -614,7 +726,9 @@ class GroupMemory:
             return
         limit = max(1000, int(settings.get_float('GROUP_MEMORY_CHUNK_CHARS')))
         part = chunks(queue, limit)[0]
-        profile = self.profile(name)
+        shadow = bool(st.get('shadow'))
+        target = os.path.join(d, PROFILE_NEW if shadow else PROFILE)
+        profile = self._profile_at(target)
         today = dt.datetime.fromtimestamp(self.clock()).strftime('%Y-%m-%d')
         user = (f'群名：{name}\n今天：{today}\n\n【现在的档案】\n{profile or "（还没有，这是第一次整理）"}\n\n'
                 f'【新的聊天记录（{part[0][1:17]} ～ {part[-1][1:17]}）】\n' + '\n'.join(part) +
@@ -632,7 +746,7 @@ class GroupMemory:
             return
         stamp = dt.datetime.fromtimestamp(self.clock()).strftime('%Y-%m-%d %H:%M')
         out = re.sub(r'\n*最后更新[:：].*$', '', out.rstrip()) + f'\n\n最后更新：{stamp}（整理到 {part[-1][1:17]}）\n'
-        _write_text(os.path.join(d, PROFILE), out)
+        _write_text(target, out)
         rest = queue[len(part):]
         # 整理期间可能又追加了新行：只去掉这次整理掉的前几行
         try:
@@ -643,12 +757,16 @@ class GroupMemory:
         except OSError:
             pass
         _write_text(qpath, ''.join(ln + '\n' for ln in rest))
+        if shadow and not rest:             # 重新整理做完了：新档案换上
+            os.replace(target, os.path.join(d, PROFILE))
+            log.info('[助理] 客户群「%s」重新整理完成，新档案已换上', name)
         with self._lock:
             cur = self._state[u]
-            cur.update(pending=len(rest), updated=self.clock(), error='')
+            cur.update(pending=len(rest), updated=self.clock(), error='', done_to=part[-1][1:17])
             cur.pop('retry_at', None)
             if not rest:
                 cur['force'] = False
+                cur['shadow'] = False
         self._save()
         log.info('[助理] 客户群「%s」档案已更新（%d 条，%.0f 秒，还剩 %d 条）', name, len(part),
                  time.time() - t0, len(rest))
@@ -665,13 +783,17 @@ class GroupMemory:
             log.warning('[助理] 收拾客户群档案出错（用原样）：%s', e)
             return text
 
-    def profile(self, name):
-        """档案（读的时候也收拾一遍：过了期的「进行中的事」不再给前台/值班同事/专家看）。"""
+    def _profile_at(self, path):
         try:
-            with open(os.path.join(group_dir(name, self.root), PROFILE), 'r', encoding='utf-8') as f:
+            with open(path, 'r', encoding='utf-8') as f:
                 return self._clean(f.read().strip())
         except OSError:
             return ''
+
+    def profile(self, name):
+        """档案（读的时候也收拾一遍：过了期的「进行中的事」不再给前台/值班同事/专家看）。
+        重新整理期间这里仍是旧档案。"""
+        return self._profile_at(os.path.join(group_dir(name, self.root), PROFILE))
 
     def open_items(self, name):
         return open_items(self.profile(name))
@@ -779,9 +901,13 @@ def status(root):
                 prof = f.read()
         except OSError:
             prof = ''
+        bf = st.get('bf') or {}
         out.append({'name': name, 'backfilled': bool(st.get('backfilled')), 'pending': st.get('pending') or 0,
                     'updated': st.get('updated') or 0, 'error': st.get('error') or '', 'profile': prof,
-                    'seen': st.get('seen') or 0})
+                    'seen': st.get('seen') or 0, 'read': bf.get('count') or 0,
+                    'read_to': (dt.datetime.fromtimestamp(bf['oldest']).strftime('%Y-%m-%d')
+                                if bf.get('oldest') else ''),
+                    'shadow': bool(st.get('shadow')), 'done_to': st.get('done_to') or ''})
     out.sort(key=lambda x: -x['seen'])
     return out
 

@@ -1660,8 +1660,10 @@ class WeChat(_BaseWeChat):
         """昵称/备注/username -> 会话 username；找不到返回 None。纯读库。"""
         return self._as_session_username(nickname or "")
 
-    def GetRecentItems(self, who, since_ts=0, limit=300):
+    def GetRecentItems(self, who, since_ts=0, limit=300, offset=0):
         """读某个私聊或群 ``since_ts``（时间戳）之后的消息，按时间先后返回结构化列表（纯读库）。
+
+        offset：从最新的往前跳过几条再取 limit 条（分页读全部历史用）。
 
         每项：{'time': 时间戳, 'self': 是否账号自己发的, 'kind': text/image/video/voice/
         emotion/link/file/quote/merge/location…, 'text': 可读文字, 'url': 链接地址,
@@ -1673,7 +1675,11 @@ class WeChat(_BaseWeChat):
         if not uname:
             return []
         try:
-            rows = self._db.get_messages(uname, limit=max(1, _as_int(limit, 300))) or []
+            off = max(0, _as_int(offset, 0))
+            if off:
+                rows = self._db.get_messages(uname, limit=max(1, _as_int(limit, 300)), offset=off) or []
+            else:
+                rows = self._db.get_messages(uname, limit=max(1, _as_int(limit, 300))) or []
         except Exception as e:
             wxlog.warning("读取聊天记录失败 (%s): %s" % (who, e))
             return []

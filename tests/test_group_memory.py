@@ -25,6 +25,7 @@ def _cfg(tmp_path, monkeypatch):
         'GROUP_STAFF_LIST': ['悉尼:喵喵生活管家'], 'LEADER_LIST': [], 'DUTY_COLLEAGUE_OPTIONS': [],
         'CUSTOMER_FORWARD_TARGET': '美杜莎Heidi', 'GROUP_MEMORY_CHUNK_CHARS': 1000,
         'GROUP_MEMORY_MIN_NEW': 2, 'GROUP_MEMORY_QUIET_MINUTES': 10,
+        'GROUP_MEMORY_BUSY_PAUSE_SECONDS': 0, 'GROUP_MEMORY_REST_SECONDS': 0,
         'ASSISTANT_WORK_DIR': str(tmp_path / 'ws')})
     yield
     settings.configure()
@@ -41,8 +42,11 @@ class Fake:
         self.calls = []
         self.now = T0 + 86400
 
-    def recent(self, u, since, limit):
-        return [x for x in self.items if x['time'] > since][-limit:]
+    def recent(self, u, since, limit, offset=0):
+        rows = sorted(self.items, key=lambda x: x['time'])          # 像微信库：从最新往前数 offset 条再取 limit 条
+        end = len(rows) - offset
+        rows = rows[max(0, end - limit):max(0, end)]
+        return [x for x in rows if x['time'] > since]
 
     def summarize(self, system, user):
         self.calls.append(user)
@@ -53,6 +57,16 @@ class Fake:
 
 def make(fake, tmp_path):
     return GM.GroupMemory(fake.recent, fake.summarize, root=str(tmp_path / 'mem'), clock=lambda: fake.now)
+
+
+def backfill(mem, u=G):
+    """补历史现在分页：一步读一页，读到头再拼起来（v2026.12.5.4）。"""
+    mem.step()                  # 先走一步：配置页的「重新整理」请求在这一步才取走
+    for _ in range(50):
+        if mem._state[u].get('backfilled'):
+            return
+        mem.step()
+    raise AssertionError('补历史没做完')
 
 
 def scan(mem, last):
@@ -68,7 +82,7 @@ def test_backfill_then_summarize_in_chunks(tmp_path):
     mem = make(f, tmp_path)
     scan(mem, T0 + 3000)
     assert list(mem._state) == [G]                       # 别的群不管
-    mem.step()                                           # 补历史
+    backfill(mem)                                        # 补历史
     d = GM.group_dir(GN, mem.root)
     rec = open(os.path.join(d, '聊天记录', '2026-12.md'), encoding='utf-8').read()
     assert '（员工）' in rec and 'ada：第 1 句话' in rec
@@ -115,7 +129,7 @@ def test_model_error_retries_later(tmp_path):
         raise RuntimeError('connection refused')
     mem.summarize = boom
     scan(mem, T0)
-    mem.step()
+    backfill(mem)
     mem.step()
     assert 'connection refused' in mem._state[G]['error']
     assert mem.step() is False                           # 5 分钟内不再试
@@ -134,11 +148,14 @@ def test_requests_from_config_page(tmp_path):
     with pytest.raises(ValueError):
         GM.save_profile(mem.root, '../../x', 'a')
     GM.add_request(mem.root, 'rebuild', GN)
-    mem.step()
-    assert mem.profile(GN) == ''                         # 重读历史时旧档案删掉
+    backfill(mem)
+    assert mem._state[G]['shadow'] is True
+    assert mem.profile(GN).startswith('我手改的档案')       # 重新整理期间旧档案照用
     while mem.step():
         pass
-    assert mem.profile(GN).startswith('# 客户档案')        # 重新整理：档案重写
+    assert mem.profile(GN).startswith('# 客户档案')        # 整理完换上新档案
+    assert not os.path.exists(os.path.join(GM.group_dir(GN, mem.root), GM.PROFILE_NEW))
+    assert mem._state[G]['shadow'] is False
 
 
 def test_tidy_merges_duplicate_customers():
@@ -259,7 +276,7 @@ def test_style_examples_skip_bot_lines(tmp_path):
     mem = make(f, tmp_path)
     mem.record_bot_send(GN, '在的 等我下')                         # 机器人发过的
     scan(mem, T0 + 240)
-    mem.step()
+    backfill(mem)
     rec = open(os.path.join(GM.group_dir(GN, mem.root), '聊天记录', '2026-12.md'), encoding='utf-8').read()
     assert '我方（自动回复）：在的 等我下' in rec
     assert mem.style_examples(GN) == ['明天到哈', '我看下哈']      # 客服腔、自动回复都不当例子
@@ -326,3 +343,48 @@ def test_wxbot_db_replace_retry(tmp_path, monkeypatch):
     os.remove(dst)
     with pytest.raises(PermissionError):                                  # 没有旧副本就照样报错
         wdb.WeChatDB._open_unlocked(FakeDB(), 'message__message_0.db')
+
+def test_full_backfill_pages_rebuild_keeps_old_profile(tmp_path, monkeypatch):
+    """全量：BACKFILL_DAYS=0 读全部（分好几页、页之间去重、读的时候来的新消息不重复），
+    「全部重新整理」时旧档案照用、整理完再换；有人说话时先不整理；地址只留最近 5 个。"""
+    monkeypatch.setattr(GM, 'BACKFILL_PAGE', 7)
+    settings.configure(overrides=dict(settings._overrides, GROUP_MEMORY_BACKFILL_DAYS=0))
+    f = Fake()
+    old = T0 - 400 * 86400                                 # 一年多以前
+    f.items = [it(i, 'ada', '老话 %d' % i, old + i * 86400 * 20) for i in range(20)]
+    mem = make(f, tmp_path)
+    scan(mem, f.items[-1]['time'])
+    mem.step()                                             # 第一页
+    f.items.append(it(100, 'ada', '读的时候来的新话', T0 + 10))
+    backfill(mem)
+    d = GM.group_dir(GN, mem.root)
+    q = open(os.path.join(d, GM.QUEUE), encoding='utf-8').read()
+    assert q.count('老话') == 20 and '新话' not in q        # 全读到、不重复；新的留给 pull
+    assert q.index('老话 0') < q.index('老话 19')           # 从旧到新
+    assert not os.path.exists(os.path.join(d, GM.PAGES_DIR))
+    while mem.step():
+        pass
+    assert '读的时候来的新话' in open(os.path.join(d, GM.QUEUE), encoding='utf-8').read() or \
+        mem._state[G]['pending'] == 0
+    GM.save_profile(mem.root, GN, '旧档案')
+    GM.add_request(mem.root, 'rebuild', '*')
+    backfill(mem)
+    assert mem.profile(GN) == '旧档案'
+    # 群里刚有人说话：先不整理
+    settings.configure(overrides=dict(settings._overrides, GROUP_MEMORY_BUSY_PAUSE_SECONDS=60))
+    mem._state[G]['seen'] = f.now - 5
+    assert mem.step() is False and mem.profile(GN) == '旧档案'
+    mem._state[G]['seen'] = f.now - 100
+    while mem.step():
+        pass
+    assert mem.profile(GN).startswith('# 客户档案')
+    st = GM.status(mem.root)[0]
+    assert st['done_to'] and st['shadow'] is False
+
+
+def test_cap_contacts_keeps_latest_five():
+    line = '- ada：买奶粉，收货人/地址：A1、A2、A3、A4、A5、A6、A7，电话：1、2、3，偏好：直邮'
+    assert GM.cap_contacts(line, 5) == '- ada：买奶粉，收货人/地址：A3、A4、A5、A6、A7，电话：1、2、3，偏好：直邮'
+    assert GM.cap_contacts(line, 0) == line
+    prof = '## 客户\n' + line + '\n## 进行中的事\n无'
+    assert '地址：A3、' in GM.clean(prof, T0, (), open_days=14, max_contacts=5)

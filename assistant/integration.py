@@ -334,7 +334,9 @@ def _make_group_memory(wx):
     from .group_memory import GroupMemory
     try:
         mem = GroupMemory(
-            recent=lambda u, since, limit: wx.GetRecentItems(u, since_ts=since, limit=limit),
+            recent=lambda u, since, limit, offset=0: (
+                wx.GetRecentItems(u, since_ts=since, limit=limit, offset=offset) if offset
+                else wx.GetRecentItems(u, since_ts=since, limit=limit)),
             summarize=make_summarizer(_S.llm_factory),
             is_bot_text=_S.desk._is_bot_text)
     except Exception as e:

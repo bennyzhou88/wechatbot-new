@@ -685,7 +685,7 @@ def group_memory_api():
                 except (TypeError, ValueError):
                     days = 90
                 values = {'GROUP_MEMORY_ENABLE': data.get('enable') is True,
-                          'GROUP_MEMORY_BACKFILL_DAYS': max(1, min(days, 730))}
+                          'GROUP_MEMORY_BACKFILL_DAYS': max(0, min(days, 3650))}   # 0 = 全部
                 if any(k not in cfg for k in values):
                     validate_config()
                 update_config(values)
@@ -705,8 +705,9 @@ def group_memory_api():
             return jsonify({'error': str(e)}), 500
         cfg = parse_config()
     model = str(cfg.get('GROUP_MEMORY_MODEL') or '').strip() or str(cfg.get('MODEL') or '')
+    days = cfg.get('GROUP_MEMORY_BACKFILL_DAYS')
     return jsonify({'enable': cfg.get('GROUP_MEMORY_ENABLE') is True,
-                    'days': int(cfg.get('GROUP_MEMORY_BACKFILL_DAYS') or 90),
+                    'days': int(days) if isinstance(days, (int, float)) else 0,
                     'model': model,
                     'groups': GM.status(root)})
 

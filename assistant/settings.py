@@ -97,8 +97,8 @@ DEFAULTS = {
     # 客户群记忆（v2026.12.5.0，默认关；配置页「群消息回复」最下面打开）：客户群的聊天存下来、用 Chat 模型
     # 整理成档案，机器人代答、转给值班同事、专家都能参考。见 assistant/group_memory.py
     'GROUP_MEMORY_ENABLE': False,
-    # 第一次补多少天的历史；最多读多少条
-    'GROUP_MEMORY_BACKFILL_DAYS': 90,
+    # 第一次补多少天的历史（0 = 全部，v2026.12.5.4 起默认）；按天补时最多读多少条
+    'GROUP_MEMORY_BACKFILL_DAYS': 0,
     'GROUP_MEMORY_BACKFILL_MAX_ROWS': 5000,
     # 新消息攒够几条、群里安静几分钟才整理一次
     'GROUP_MEMORY_MIN_NEW': 5,
@@ -114,6 +114,13 @@ DEFAULTS = {
     'GROUP_MEMORY_CONTEXT_LINES': 20,
     # 档案「进行中的事」超过几天没动静就当办完了（读档案时去掉）；0 = 不去
     'GROUP_MEMORY_OPEN_DAYS': 14,
+    # 全量整理（v2026.12.5.4 用户要求）：BACKFILL_DAYS = 0 表示有多早读多早，上限 FULL_MAX_ROWS 条/群
+    'GROUP_MEMORY_FULL_MAX_ROWS': 200000,
+    # 每整理完一段歇几秒；任何客户群刚有人说话（几秒内）先不整理，模型留给机器人回客户
+    'GROUP_MEMORY_REST_SECONDS': 10,
+    'GROUP_MEMORY_BUSY_PAUSE_SECONDS': 60,
+    # 档案里每位客户的地址、电话各最多留几个（最近的）
+    'GROUP_MEMORY_MAX_ADDRESSES': 5,
     # 任何群里自己人（工作同事、领导、值班同事、群员工名单）@机器人：交给专家或设提醒（v2026.12.4.3）
     'GROUP_AT_ENABLE': True,
     # 配置页「模型服务商」：服务商库（名字、地址、Key、模型列表），见 model_providers.py（v2026.12.4.7）
