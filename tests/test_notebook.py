@@ -115,3 +115,23 @@ def test_command_parsing():
     assert c('删掉 3') is None                         # 不带「记事」不认（免得和「删掉定时」混）
     assert c('帮我把订单记到表格里') is None
     assert notebook.take_notes('好\n[记下] x 的事\n【记到公司】：y 的事') == ('好', [(False, 'x 的事'), (True, 'y 的事')])
+
+
+def test_config_page_notebook_route(tmp_path, monkeypatch):
+    """配置页记事本：列出公司本 + 同事的本，能加、改、删；别的文件夹不让碰。"""
+    import config_editor as c
+    monkeypatch.setattr(c, 'parse_config', lambda: {'ASSISTANT_WORK_DIR': str(tmp_path / 'ws'),
+                                                     'WORK_COLLEAGUE_LIST': ['benny'], 'ENABLE_LOGIN_PASSWORD': False})
+    cl = c.app.test_client()
+    with cl.session_transaction() as s:
+        s['logged_in'] = True
+    r = cl.get('/colleague_notebook').get_json()
+    assert [b['key'] for b in r['books']] == ['全公司', 'benny'] and r['items'] == []
+    r = cl.post('/colleague_notebook', json={'book': 'benny', 'action': 'add', 'text': '王五只走 EMS'}).get_json()
+    assert r['items'][0]['text'] == '王五只走 EMS' and r['books'][1]['count'] == 1
+    r = cl.post('/colleague_notebook', json={'book': 'benny', 'action': 'edit', 'n': 1, 'text': '王五只走顺丰'}).get_json()
+    assert r['items'][0]['text'] == '王五只走顺丰' and r['items'][0]['time']
+    r = cl.post('/colleague_notebook', json={'book': 'benny', 'action': 'delete', 'n': 1}).get_json()
+    assert r['items'] == []
+    assert cl.post('/colleague_notebook', json={'book': '..', 'action': 'add', 'text': 'x'}).status_code == 404
+    assert cl.post('/colleague_notebook', json={'book': 'benny', 'action': 'delete', 'n': 9}).status_code == 404

@@ -1028,6 +1028,64 @@ def schedules():
     return jsonify({'tasks': [row(t) for t in tasks], 'history': [row(t) for t in hist]})
 
 
+# ---------------------------------------------------------------- 同事的记事本（2026-12-05 用户要求）
+def _notebook_books(cfg):
+    """[(文件夹名, 显示名)]：公司那本在最前，然后是名单里的同事和已经有记事本的人。"""
+    from assistant.colleague import SHARED_BOOK, _safe
+    from assistant import notebook
+    root = os.path.join(_assistant_work_root(cfg), 'colleagues')
+    keys = [_safe(n) for n in (cfg.get('WORK_COLLEAGUE_LIST') or []) if isinstance(n, str) and n.strip()]
+    try:
+        for d in sorted(os.listdir(root)):
+            if os.path.isfile(os.path.join(root, d, notebook.NAME)) and d not in keys:
+                keys.append(d)
+    except OSError:
+        pass
+    keys = [k for k in keys if k != SHARED_BOOK]
+    return [(SHARED_BOOK, '公司记事本（全公司共用）')] + [(k, k + ' 的记事本') for k in keys], root
+
+
+@app.route('/colleague_notebook', methods=['GET', 'POST'])
+@login_required
+def colleague_notebook():
+    """GET ?book=：记事本列表 + 这一本的内容；POST {book, action: add/edit/delete, n, text}。立即生效。"""
+    from assistant import notebook
+    cfg = parse_config()
+    books, root = _notebook_books(cfg)
+    keys = [k for k, _ in books]
+    data = request.get_json(silent=True) or {} if request.method == 'POST' else {}
+    book = (data.get('book') if request.method == 'POST' else request.args.get('book')) or keys[0]
+    if book not in keys:
+        return jsonify({'error': '没有这本记事本'}), 404
+    path = os.path.join(root, book, notebook.NAME)
+    if request.method == 'POST':
+        act = data.get('action')
+        text = str(data.get('text') or '').strip()[:500]
+        try:
+            n = int(data.get('n') or 0)
+        except (TypeError, ValueError):
+            n = 0
+        if act == 'add':
+            if not text:
+                return jsonify({'error': '内容是空的'}), 400
+            notebook.add(path, text)
+        elif act == 'edit':
+            if not notebook.edit(path, n, text):
+                return jsonify({'error': f'没有第 {n} 条（可能刚被改过，刷新一下）'}), 404
+        elif act == 'delete':
+            if notebook.remove(path, n) is None:
+                return jsonify({'error': f'没有第 {n} 条（可能刚被改过，刷新一下）'}), 404
+        else:
+            return jsonify({'error': '不认识的操作'}), 400
+    items = []
+    for n, t in notebook.entries(path):
+        when, text, by = notebook.split_item(t)
+        items.append({'n': n, 'time': when, 'text': text, 'by': by})
+    return jsonify({'books': [{'key': k, 'label': lb, 'count': len(notebook.entries(os.path.join(root, k, notebook.NAME)))}
+                              for k, lb in books],
+                    'book': book, 'items': items})
+
+
 # ---------------------------------------------------------------- WorkBuddy 对话网页（调试用）
 # CodeBuddy 按「在哪个文件夹运行」分开存对话：同事的任务在 workspace/colleagues/<名字>，
 # 领导的任务每次一个 workspace/workbuddy/<时间>。在那个文件夹里运行 `codebuddy --serve --open`

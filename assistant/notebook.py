@@ -96,6 +96,35 @@ def remove(p, n):
         return gone
 
 
+_PARTS = re.compile(r'^(?:\[([^\]]*)\]\s*)?(.*?)(?:（([^（）]{1,30})记）)?$', re.S)
+
+
+def split_item(item):
+    """「[时间] 内容（谁记）」→ (时间, 内容, 谁)。配置页用。"""
+    m = _PARTS.match(item.strip())
+    return (m.group(1) or '', (m.group(2) or '').strip(), m.group(3) or '')
+
+
+def join_item(when, text, by):
+    return (f'[{when}] ' if when else '') + text + (f'（{by}记）' if by else '')
+
+
+def edit(p, n, text):
+    """改第 n 条的内容（时间、谁记的不变）；内容空了就删掉。返回 True/False。"""
+    text = re.sub(r'\s+', ' ', (text or '').strip())
+    with _lock:
+        items = [t for _, t in entries(p)]
+        if not 1 <= n <= len(items):
+            return False
+        if not text:
+            items.pop(n - 1)
+        else:
+            when, _old, by = split_item(items[n - 1])
+            items[n - 1] = join_item(when, text, by)
+        _write(p, items)
+        return True
+
+
 def list_text(p, title):
     items = entries(p)
     if not items:

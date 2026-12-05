@@ -5325,6 +5325,105 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
                         </small>
                     </div>
 
+                    <h3>记事本（专家帮同事记的事）</h3>
+                    <div class="form-group">
+                        <div class="duty-row" style="align-items:center;gap:8px">
+                            <select id="nbBook" style="min-width:260px"></select>
+                            <button type="button" id="nbRefresh" class="duty-btn-secondary">刷新</button>
+                        </div>
+                        <div id="nbList" class="group-chip-list" style="margin-top:8px"></div>
+                        <div class="duty-row" style="margin-top:8px">
+                            <input type="text" id="nbNew" placeholder="写一条要记的事，例如：张三的快递只发顺丰" maxlength="500" autocomplete="off">
+                            <button type="button" id="nbAdd">记下</button>
+                        </div>
+                        <div id="nbStatus" class="duty-status" aria-live="polite"></div>
+                        <small>
+                            同事在微信里说「记住：……」「记到公司：……」记下的，还有专家自己觉得以后用得上记下的，都在这里。
+                            专家每次干活都会带上这些（同事的那本 + 公司那本），问它「王五的货怎么发来着」它就能答。<br>
+                            直接在框里改字，点到框外面就保存；把字删光等于删掉这条。改完立即生效，不用重启机器人。
+                            群里 @ 它、员工群里记的都在「公司记事本」。
+                        </small>
+                    </div>
+                    <script>
+                    (function () {
+                        const sel = document.getElementById('nbBook');
+                        const list = document.getElementById('nbList');
+                        const input = document.getElementById('nbNew');
+                        const status = document.getElementById('nbStatus');
+                        if (!sel || !list) return;
+                        const say = (t, err) => { status.textContent = t; status.classList.toggle('error', !!err); };
+                        async function call(body) {
+                            const res = body
+                                ? await fetch('/colleague_notebook', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                                                                       body: JSON.stringify(Object.assign({ book: sel.value }, body)) })
+                                : await fetch('/colleague_notebook?book=' + encodeURIComponent(sel.value || ''));
+                            const data = await res.json();
+                            if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+                            return data;
+                        }
+                        function render(data) {
+                            const keep = data.book;
+                            sel.innerHTML = '';
+                            data.books.forEach(b => sel.appendChild(new Option(b.label + '（' + b.count + ' 条）', b.key)));
+                            sel.value = keep;
+                            list.innerHTML = '';
+                            if (!data.items.length) {
+                                const d = document.createElement('div');
+                                d.className = 'group-chip-empty';
+                                d.textContent = '这本还是空的';
+                                list.appendChild(d);
+                            }
+                            data.items.forEach(it => {
+                                const row = document.createElement('div');
+                                row.className = 'group-chip';
+                                row.style.flexWrap = 'wrap';
+                                const num = document.createElement('span');
+                                num.textContent = it.n + '.';
+                                num.style.cssText = 'min-width:28px;color:#888';
+                                const box = document.createElement('input');
+                                box.type = 'text'; box.value = it.text; box.maxLength = 500;
+                                box.style.cssText = 'flex:1 1 300px;min-width:200px';
+                                box.addEventListener('change', () => run({ action: 'edit', n: it.n, text: box.value },
+                                                                       box.value.trim() ? '已保存' : '已删掉'));
+                                const meta = document.createElement('span');
+                                meta.style.cssText = 'font-size:12px;color:#888;white-space:nowrap';
+                                meta.textContent = (it.time || '') + (it.by ? ' ' + it.by + '记' : '');
+                                const del = document.createElement('button');
+                                del.type = 'button'; del.className = 'duty-btn-secondary'; del.textContent = '删除';
+                                del.addEventListener('click', () => {
+                                    if (confirm('删掉这条？\n' + it.text)) run({ action: 'delete', n: it.n }, '已删掉');
+                                });
+                                const tail = document.createElement('span');   // 时间和「删除」一起换行
+                                tail.style.cssText = 'display:flex;align-items:center;gap:8px;white-space:nowrap';
+                                tail.append(meta, del);
+                                row.append(num, box, tail);
+                                list.appendChild(row);
+                            });
+                        }
+                        async function run(body, done) {
+                            try {
+                                say('正在保存…');
+                                render(await call(body));
+                                say(done);
+                            } catch (e) { say('没保存上：' + e.message, true); }
+                        }
+                        async function load() {
+                            try { render(await call(null)); say(''); }
+                            catch (e) { say('读取失败：' + e.message, true); }
+                        }
+                        sel.addEventListener('change', load);
+                        document.getElementById('nbRefresh').addEventListener('click', load);
+                        document.getElementById('nbAdd').addEventListener('click', () => {
+                            const t = input.value.trim();
+                            if (!t) return;
+                            input.value = '';
+                            run({ action: 'add', text: t }, '记下了');
+                        });
+                        input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); document.getElementById('nbAdd').click(); } });
+                        load();
+                    })();
+                    </script>
+
                     <h3>员工群（内部讨论、学习的群）</h3>
                     <div class="form-group">
                         <div id="wbEmpList" class="group-chip-list"></div>
@@ -5388,6 +5487,9 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
                                 <tr><td>交文件、图片</td>
                                     <td>先发文件，再说要做什么</td>
                                     <td>文件会和下一句话一起交给专家。两条之间别隔太久，超过名单里设的「等 N 秒」会被拆成两件事。</td></tr>
+                                <tr><td>让它记事</td>
+                                    <td>记住：张三的快递只发顺丰<br>记到公司：周日不发货<br>记事本 / 公司记事本<br>忘掉第 3 条</td>
+                                    <td>记进自己的记事本（「记到公司」进全公司共用的那本），以后问起它都记得，换话题也不忘。专家觉得有用的也会自己记。上面「记事本」里能看、能改。</td></tr>
                                 <tr><td>提醒、定时发消息</td>
                                     <td>下午 3 点提醒我……<br>明天 9 点给小李发：……<br>定时帮助</td>
                                     <td>不交给专家，由机器人自己定时。全部说法见左边菜单「定时任务」。</td></tr>
@@ -5398,7 +5500,7 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
                                         群里所有 @ 共用一份专家记忆（全公司共享），A 群教的 B 群也能用。提醒到点也发回这个群并 @你；说「提醒大家」就不 @人。</td></tr>
                             </tbody>
                         </table>
-                        <small>专家做得快（15 秒内）就直接回结果；慢的话先回一句「好的，稍等」之类，做完再发结果和文件。</small>
+                        <small>专家做得快（上面设的秒数内，默认 40 秒）就直接回结果；慢的话先回一句「好的，稍等」之类，做完再发结果和文件。</small>
                     </div>
 
                     <h3>查看对话（调试）</h3>
