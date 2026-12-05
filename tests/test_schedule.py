@@ -188,3 +188,70 @@ def test_helpers():
     assert next_time(rep, dt.datetime(2026, 2, 1)) == dt.datetime(2026, 2, 28, 9, 0)
     assert describe_repeat({'kind': 'weekly', 'weekdays': [1, 3]}) == '每周一、三'
     assert settings.DEFAULTS['SCHEDULE_LATE_GRACE_MINUTES'] == 30
+
+
+def test_every_hours_with_and_without_window(tmp_path):
+    # 下午 2 点说「每隔 2 小时提醒我喝水」：4 点第一次，之后 6 点、8 点……（不限白天）
+    d, m, clock, _ = _desk(tmp_path, [_p(text='喝水', repeat='hours', every=2),
+                                      _p(text='看订单', repeat='hours', every=1.5, window=['09:00', '12:00'])])
+    d.handle('benny', ['每隔 2 小时提醒我喝水'])
+    assert '每隔 2 小时（第一次 今天 16:00）' in m.sent[-1][1]
+    clock.t = dt.datetime(2026, 12, 3, 16, 0)
+    d.tick()
+    assert m.sent[-1] == ('benny', '喝水') and d.tasks()[0]['next'] == '2026-12-03 18:00'
+    clock.t = dt.datetime(2026, 12, 3, 19, 0)            # 18 点那次晚了 1 小时（超过 30 分钟宽限，不发）
+    d.tick()
+    assert d.tasks()[0]['next'] == '2026-12-03 20:00'     # 错过的不补、接着按格子走
+    # 只在 9～12 点每隔 1.5 小时：9:00、10:30、12:00，然后第二天 9:00
+    d.handle('benny', ['每天 9 点到 12 点每隔一个半小时提醒我看订单'])
+    assert '每天 09:00～12:00 每隔 1.5 小时（第一次 明天 09:00）' in m.sent[-1][1]
+    t2 = [t for t in d.tasks() if t['text'] == '看订单'][0]
+    assert t2['next'] == '2026-12-04 09:00'
+    for now, nxt in [((4, 9, 0), '2026-12-04 10:30'), ((4, 10, 30), '2026-12-04 12:00'), ((4, 12, 0), '2026-12-05 09:00')]:
+        clock.t = dt.datetime(2026, 12, *now)
+        d.tick()
+        assert [t for t in d.tasks() if t['text'] == '看订单'][0]['next'] == nxt
+
+
+def test_every_days_until_end_date(tmp_path):
+    d, m, clock, _ = _desk(tmp_path, [_p(text='对账', repeat='days', every=3, time='10:00', until='2026-12-10'),
+                                      _p(text='x', repeat='daily', time='10:00', until='2026-12-01'),
+                                      _p(text='y', repeat='hours', every=0.2)])
+    d.handle('benny', ['每隔 3 天 10 点提醒我对账，到 12 月 10 号为止'])
+    assert '每隔 3 天 10:00，到 12-10 为止（第一次 明天 10:00）' in m.sent[-1][1]
+    clock.t = dt.datetime(2026, 12, 4, 10, 0)
+    d.tick()
+    assert d.tasks()[0]['next'] == '2026-12-07 10:00'
+    clock.t = dt.datetime(2026, 12, 7, 10, 0)
+    d.tick()
+    assert d.tasks()[0]['next'] == '2026-12-10 10:00'     # 结束那天当天还提醒
+    d.handle('benny', ['我的定时'])
+    assert '每隔 3 天 10:00，到 12-10 为止 提醒自己：对账' in m.sent[-1][1]
+    clock.t = dt.datetime(2026, 12, 10, 10, 0)
+    d.tick()
+    assert m.sent[-2] == ('benny', '对账') and '结束了' in m.sent[-1][1] and d.tasks() == []
+    d.handle('benny', ['每天 10 点提醒我 x 到 12 月 1 号'])
+    assert '已经过了' in m.sent[-1][1] and d.tasks() == []
+    d.handle('benny', ['每隔 10 分钟提醒我 y'])
+    assert '最短每隔半小时' in m.sent[-1][1]
+
+
+def test_interval_helpers():
+    assert looks_like_schedule('每隔两小时在「澳洲订单群」发：记得回客户')
+    rep = {'kind': 'days', 'every': 2, 'time': '09:00', 'start': '2026-12-01'}
+    assert next_time(rep, dt.datetime(2026, 12, 4, 8)) == dt.datetime(2026, 12, 5, 9, 0)
+    assert describe_repeat({'kind': 'hours', 'every': 0.5}) == '每隔 30 分钟'
+    assert describe_repeat({'kind': 'days', 'every': 2}) == '每隔 2 天'
+
+def test_interval_start_already_passed(tmp_path):
+    # 下午 2 点说的，模型把日期写成今天、钟点已经过了：不报「已经过了」
+    d, m, clock, _ = _desk(tmp_path, [_p(text='对账', repeat='days', every=3, time='10:00', date='2026-12-03'),
+                                      _p(text='截单', repeat='days', every=2, time=None, window=['20:00', '20:00'],
+                                         date='2026-12-04'),
+                                      _p(text='看群', repeat='hours', every=2, time='09:00', date='2026-12-03')])
+    d.handle('benny', ['每隔3天上午10点提醒我对账'])
+    assert '每隔 3 天 10:00（第一次 明天 10:00）' in m.sent[-1][1]
+    d.handle('benny', ['隔一天晚上8点提醒我截单'])           # 本机 Qwen3 把时间写进了 window
+    assert '每隔 2 天 20:00（第一次 明天 20:00）' in m.sent[-1][1]
+    d.handle('benny', ['从9点开始每隔2小时提醒我看群'])
+    assert '每隔 2 小时（第一次 今天 15:00）' in m.sent[-1][1]

@@ -266,6 +266,12 @@
 - 新键 `COLLEAGUE_ACK_AFTER_SECONDS`（40，0 = 从不先回「稍等」）；旧键 `COLLEAGUE_ACK_DELAY_SECONDS`（15）已写进各人 config.py，所以换新键，旧键不再读。配置页「WorkBuddy 专家」同事名单下「专家做了 N 秒还没做完，才先回一句稍等」（`/workbuddy_experts` 的 `ack_after`）。
 - 同事合并等待秒数（每人 / 默认）现在可以填 0（`_wait_num` 0～300，`colleague_wait` 下限 0）；页面 JS 不能用 `|| 默认值`（会把 0 变成默认），用 `secs()` / `wdef()`。
 
+## 定时：每隔 N 小时 / N 天、结束日期（2026-12-05 用户要求，v2026.12.5.6）
+- `schedule.py` repeat 新增 `hours`（`every` 小时，可小数、最短 0.5；`window` [开始, 结束] = 每天从开始起每隔 N 小时到结束为止，没有 window 时按 `start` 第一次的时间排格子）、`days`（`every` 天，`start` 日期 + `time`）；任何重复都可带 `until`（含那天），`next_time` 过了 until 返回 None → tick 删任务并通知「编号 N 到 MM-DD 结束了」。`repeat_text()` 给出含时间和结束日期的完整说明（`_line`、`_when_txt`、配置页 `/schedules` 都用它）。
+- 第一次时间：hours 没说钟点 = 现在 + N 小时；说了钟点但已过 = 那个格子里现在之后最近的；days 那天钟点已过 = 今天/明天。
+- `make_llm_parser`：Qwen3 不加 `/no_think` 会把 400 token 用在思考上、内容为空（本机实测 5 句 4 句失败），现在加了并去掉 `<think>`。本机 Qwen3-8B 实测：「每隔 2 小时」「9 点到 6 点每隔两小时」「每隔3天…到月底」「每天…到12月20号」都对；「隔一天晚上8点」把时间写进 window，代码兜底。
+- ⏳ 没在真实微信上测。
+
 ## 性能（2026-12-04 用户要求，v2026.12.4.1）
 - 实测 CodeBuddy 只回一个字也要 7～8 秒（偶尔 29 秒），是它自己的启动+模型，代码改不了。同事消息默认合并等 20 秒（配置页每人可改）。
 - `check_inactive_users` 以前在任何消息发送中（`is_sending_message`）都不分派；现在 `integration.takes_batch(who)` 为真（助理处理的角色）就不等，助理本来就在后台线程里处理，发送仍排队。

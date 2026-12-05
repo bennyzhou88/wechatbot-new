@@ -998,7 +998,7 @@ def _read_schedules(cfg):
 @login_required
 def schedules():
     """GET：所有人的定时任务 + 最近发过的；POST {delete: 编号}：删除一条。"""
-    from assistant.schedule import describe_repeat
+    from assistant.schedule import repeat_text
     cfg = parse_config()
     data = _read_schedules(cfg)
     if request.method == 'POST':
@@ -1017,10 +1017,10 @@ def schedules():
         os.replace(path + '.tmp', path)
 
     def row(t):
-        rep = describe_repeat(t.get('repeat'))
+        rep = repeat_text(t.get('repeat') or {})
         to = '自己' if t.get('kind') == 'self' else (('群「%s」' if t.get('kind') == 'group' else '%s') % t.get('target', ''))
         return {'id': t.get('id'), 'owner': t.get('owner', ''), 'to': to, 'text': t.get('text', ''),
-                'when': (rep + ' ' + t['repeat'].get('time', '')) if rep else t.get('next', ''),
+                'when': rep or t.get('next', ''),
                 'next': t.get('next', ''), 'status': t.get('status', 'active'),
                 'result': t.get('result', ''), 'done': t.get('done', '')}
     tasks = sorted(data.get('tasks', []), key=lambda t: t.get('next', ''))
