@@ -781,6 +781,7 @@ def _workbuddy_state(cfg):
             'mcp_allow': [n for n in (cfg.get('WORKBUDDY_MCP_ALLOW') or []) if isinstance(n, str)],
             'mcp_known': _workbuddy_mcp_names(home),
             'employee_wait': _emp_wait(cfg.get('EMPLOYEE_GROUP_WAIT_SECONDS')),
+            'ack_after': _ack_after(cfg.get('COLLEAGUE_ACK_AFTER_SECONDS', 40)),
             'model_options': _codebuddy_models(exe),
             'effort_options': list(_WB_EFFORTS),
             'default': cfg.get('WORKBUDDY_DEFAULT_EXPERT') or '',
@@ -814,6 +815,14 @@ def _workbuddy_mcp_names(home=None):
             if isinstance(n, str) and n not in names:
                 names.append(n)
     return names
+
+def _ack_after(v):
+    """同事的任务做多久还没好才先回「稍等」：0～600 秒，0 = 从不先回。"""
+    try:
+        return max(0, min(600, int(round(float(v)))))
+    except (TypeError, ValueError):
+        return 40
+
 
 def _emp_wait(v):
     """员工群停下多少秒交给专家：10～600。"""
@@ -860,9 +869,9 @@ def _clean_choice_map(raw, allowed, keys):
 
 
 def _wait_num(v, fallback):
-    """同事合并等待秒数：1～300 的整数。"""
+    """同事合并等待秒数：0～300 的整数（0 = 不等，2026-12-05 用户要求）。"""
     try:
-        return max(1, min(300, int(round(float(v)))))
+        return max(0, min(300, int(round(float(v)))))
     except (TypeError, ValueError):
         return fallback
 
@@ -897,6 +906,8 @@ def workbuddy_experts():
             values['EMPLOYEE_GROUP_LIST'] = _clean_duty_options(data.get('employee_groups', []))
         if 'employee_wait' in data:
             values['EMPLOYEE_GROUP_WAIT_SECONDS'] = _emp_wait(data.get('employee_wait'))
+        if 'ack_after' in data:
+            values['COLLEAGUE_ACK_AFTER_SECONDS'] = _ack_after(data.get('ack_after'))
         if 'mcp_allow' in data:
             from assistant.workbuddy import MCP_NAME
             values['WORKBUDDY_MCP_ALLOW'] = [n for n in _clean_duty_options(data.get('mcp_allow', []))

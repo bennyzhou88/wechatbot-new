@@ -869,7 +869,7 @@ def test_colleague_slow_task_says_wait_once(tmp_path, monkeypatch):
         return 0, '做好了。', ''
 
     _wb_on(monkeypatch, tmp_path, slow, WORKBUDDY_HOME=home, WORKBUDDY_EXPERTS=['order-clerk'],
-           WORK_COLLEAGUE_LIST=['小李'], COLLEAGUE_ACK_DELAY_SECONDS=0.1)
+           WORK_COLLEAGUE_LIST=['小李'], COLLEAGUE_ACK_AFTER_SECONDS=0.1)
     m = FakeMessenger()
     desk = ColleagueDesk(m, state_path=str(tmp_path / 'c.json'))
     desk.handle('小李', ['整理表格'])
@@ -877,6 +877,12 @@ def test_colleague_slow_task_says_wait_once(tmp_path, monkeypatch):
     assert texts[0] in settings.DEFAULTS['COLLEAGUE_ACK_MESSAGES'] and texts[1:] == ['做好了。']
     time.sleep(0.2)
     assert len(m.sent) == 2
+    # 0 = 从不先回「稍等」，做多久都只回结果
+    settings.configure(overrides=dict(settings._overrides, COLLEAGUE_ACK_AFTER_SECONDS=0))
+    m.sent.clear()
+    desk.handle('小李', ['再整理一次'])
+    time.sleep(0.2)
+    assert [t for _, _, t in m.sent] == ['做好了。']
 
 
 def test_colleague_merge_wait_per_person(tmp_path, monkeypatch):
@@ -888,6 +894,8 @@ def test_colleague_merge_wait_per_person(tmp_path, monkeypatch):
     assert integration.wait_seconds('小李', 99, ['整理表格']) == 5
     assert integration.wait_seconds('小王', 99, ['整理表格']) == 12
     assert integration.wait_seconds('小李', 99, ['#3 好的']) == settings.get_float('RELAY_WAIT_SECONDS')
+    monkeypatch.setitem(settings._overrides, 'WORK_COLLEAGUE_WAIT', {'小李': 0})   # 0 = 不等
+    assert integration.wait_seconds('小李', 99, ['整理表格']) == 0
 
 
 def test_work_colleague_routed_to_workbuddy(tmp_path, monkeypatch):

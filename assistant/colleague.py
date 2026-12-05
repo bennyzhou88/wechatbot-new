@@ -227,7 +227,7 @@ class ColleagueDesk:
         if passive:
             prompt += '\n\n' + _PASSIVE
 
-        # 15 秒内做完就直接回结果；做得久（或要排队）才先回一句「稍等」（2026-12-03 用户要求，不提 WorkBuddy/专家）
+        # COLLEAGUE_ACK_AFTER_SECONDS（40）秒内做完就直接回结果；做得久（或要排队）才先回一句「稍等」（2026-12-03 用户要求，不提 WorkBuddy/专家）
         acked = threading.Event()
 
         def ack():
@@ -239,9 +239,13 @@ class ColleagueDesk:
                     # 群里：「稍等」也 @ 他，但不占掉 @，真正的答复还要再 @ 一次（2026-12-04 用户要求）
                     getattr(out, 'ack', out.text)(random.choice(pool))
 
-        timer = threading.Timer(max(0.0, float(settings.get('COLLEAGUE_ACK_DELAY_SECONDS') or 0)), ack)
+        try:
+            ack_after = float(settings.get('COLLEAGUE_ACK_AFTER_SECONDS') or 0)
+        except (TypeError, ValueError):
+            ack_after = 40.0
+        timer = threading.Timer(max(0.0, ack_after), ack)
         timer.daemon = True
-        if passive:
+        if passive or ack_after <= 0:     # 0 = 从不先回「稍等」
             acked.set()                  # 旁听不回「稍等」
         else:
             timer.start()

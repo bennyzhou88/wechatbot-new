@@ -225,7 +225,9 @@ DEFAULTS = {
     # 定时任务（提醒自己 / 定时发消息）：机器人没开着错过了，晚这么多分钟以内照发，再晚就告诉设的人
     'SCHEDULE_LATE_GRACE_MINUTES': 30,
     # 同事的任务这么多秒内做完就直接回结果；超过了才从 COLLEAGUE_ACK_MESSAGES 里随机挑一句先回（留空 = 不回）
-    'COLLEAGUE_ACK_DELAY_SECONDS': 15,
+    # 2026-12-05 用户要求从 15 改 40、配置页可改；0 = 从不先回「稍等」。旧键 COLLEAGUE_ACK_DELAY_SECONDS（15）
+    # 已写进各人 config.py，所以换新键名
+    'COLLEAGUE_ACK_AFTER_SECONDS': 40,
     'COLLEAGUE_ACK_MESSAGES': ['好的，稍等', '收到，稍等一下', '稍等，我看看', '好，马上'],
     # WorkBuddy 数据目录，留空 = C:\Users\<你>\.workbuddy
     'WORKBUDDY_HOME': '',

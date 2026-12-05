@@ -522,10 +522,10 @@ def colleague_wait(who):
     per = settings.get('WORK_COLLEAGUE_WAIT')
     if isinstance(per, dict) and who in per:
         try:
-            return max(1.0, float(per[who]))
+            return max(0.0, float(per[who]))      # 0 = 不等，下一轮检查就交（约 1 秒）
         except (TypeError, ValueError):
             pass
-    return max(1.0, settings.get_float('COLLEAGUE_MERGE_WAIT_SECONDS'))
+    return max(0.0, settings.get_float('COLLEAGUE_MERGE_WAIT_SECONDS'))
 
 
 def wait_seconds(who, default, messages=None):

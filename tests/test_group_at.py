@@ -330,7 +330,7 @@ def test_group_answer_still_at_after_ack(tmp_path, monkeypatch):
     from assistant import colleague, workbuddy
     from assistant.group_at import GroupReply
     settings.configure(overrides={'ASSISTANT_WORK_DIR': str(tmp_path / 'ws'), 'WORKBUDDY_ENABLE': True,
-                                  'COLLEAGUE_ACK_DELAY_SECONDS': 0, 'COLLEAGUE_ACK_MESSAGES': ['稍等']})
+                                  'COLLEAGUE_ACK_AFTER_SECONDS': 0.05, 'COLLEAGUE_ACK_MESSAGES': ['稍等']})
 
     def slow(prompt, d, **kw):
         _t.sleep(0.3)
@@ -346,7 +346,7 @@ def test_passive_colleague_silent(tmp_path, monkeypatch):
     """旁听：专家说「不回复」就什么都不发，也不回「稍等」、不认口令。"""
     from assistant import colleague, workbuddy
     settings.configure(overrides={'ASSISTANT_WORK_DIR': str(tmp_path / 'ws'), 'WORKBUDDY_ENABLE': True,
-                                  'COLLEAGUE_ACK_DELAY_SECONDS': 0})
+                                  'COLLEAGUE_ACK_AFTER_SECONDS': 0.05})
     answers = ['不回复。', '这个我来，报价 120']
     monkeypatch.setattr(workbuddy, 'run_task', lambda prompt, d, **kw: {'text': answers.pop(0), 'files': [], 'expert': ''})
     m = Msgr()

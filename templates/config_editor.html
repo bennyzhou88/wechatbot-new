@@ -2331,13 +2331,13 @@ a:hover { color: #06ad56 !important; }
                         const waitBox = document.createElement('label');
                         waitBox.style.cssText = 'display:flex;align-items:center;gap:6px;white-space:nowrap;font-size:13px';
                         const wait = document.createElement('input');
-                        wait.type = 'number'; wait.min = '1'; wait.max = '300'; wait.step = '1';
+                        wait.type = 'number'; wait.min = '0'; wait.max = '300'; wait.step = '1';
                         wait.style.width = '72px';
                         const own = (st.waits || {})[n];
-                        wait.value = own != null ? own : (st.wait_default || 20);
+                        wait.value = own != null ? own : wdef();
                         wait.title = '他停下多少秒没再发，才把这几条一起交给专家';
                         wait.addEventListener('change', () => {
-                            const v = Math.max(1, Math.min(300, parseInt(wait.value, 10) || (st.wait_default || 20)));
+                            const v = secs(wait.value, 0, 300, wdef());
                             st.waits = Object.assign({}, st.waits || {}, { [n]: v });
                             save();
                         });
@@ -2460,11 +2460,19 @@ a:hover { color: #06ad56 !important; }
                     save();
                 });
 
+                // 秒数框：0 也是有效值（不能用 || 默认值，会把 0 变成默认）
+                const secs = (raw, lo, hi, fb) => { const n = parseInt(raw, 10); return isNaN(n) ? fb : Math.max(lo, Math.min(hi, n)); };
+                const wdef = () => (st.wait_default != null ? st.wait_default : 20);
+                const ackAfter = document.getElementById('wbAckAfter');
+                ackAfter.addEventListener('change', () => {
+                    if (!loaded) return;
+                    st.ack_after = secs(ackAfter.value, 0, 600, 40);
+                    save();
+                });
                 const waitDefault = document.getElementById('wbWaitDefault');
                 waitDefault.addEventListener('change', () => {
                     if (!loaded) return;
-                    const old = st.wait_default || 20;
-                    const v = Math.max(1, Math.min(300, parseInt(waitDefault.value, 10) || old));
+                    const v = secs(waitDefault.value, 0, 300, wdef());
                     // 原来跟着默认走的同事继续跟着默认走
                     st.wait_default = v;
                     save();
@@ -2512,7 +2520,8 @@ a:hover { color: #06ad56 !important; }
                     enable.checked = !!st.enable;
                     fillSelect(gModel, st.model_options || [], st.model || '', 'WorkBuddy 默认');
                     fillSelect(gEffort, st.effort_options || [], st.effort || '', 'WorkBuddy 默认', effortText);
-                    waitDefault.value = st.wait_default || 20;
+                    waitDefault.value = wdef();
+                    ackAfter.value = st.ack_after != null ? st.ack_after : 40;
                     exeBox.textContent = st.codebuddy ? ('codebuddy：' + st.codebuddy)
                         : '这台电脑上找不到 codebuddy 命令（需要先安装并登录）';
                     exeBox.classList.toggle('error', !st.codebuddy);
@@ -2607,7 +2616,8 @@ a:hover { color: #06ad56 !important; }
                             method: 'POST', headers: { 'Content-Type': 'application/json' },
                             body: JSON.stringify({ enable: enable.checked, experts, default: st.default,
                                                    colleagues: st.colleagues || [],
-                                                   wait_default: st.wait_default || 20, waits: st.waits || {},
+                                                   wait_default: wdef(), waits: st.waits || {},
+                                                   ack_after: st.ack_after != null ? st.ack_after : 40,
                                                    model: st.model || '', effort: st.effort || '',
                                                    models: st.models || {}, efforts: st.efforts || {},
                                                    employee_groups: st.employee_groups || [],
@@ -5301,8 +5311,13 @@ document.getElementById('oneKeyDiagnosticButton').addEventListener('click', asyn
                         </div>
                         <div class="duty-row" style="margin-top:8px;align-items:center;gap:6px">
                             <span>默认等</span>
-                            <input type="number" id="wbWaitDefault" min="1" max="300" step="1" style="width:72px">
-                            <span>秒（没单独设的同事用这个）</span>
+                            <input type="number" id="wbWaitDefault" min="0" max="300" step="1" style="width:72px">
+                            <span>秒（没单独设的同事用这个；0 = 不等，马上交给专家）</span>
+                        </div>
+                        <div class="duty-row" style="margin-top:8px;align-items:center;gap:6px">
+                            <span>专家做了</span>
+                            <input type="number" id="wbAckAfter" min="0" max="600" step="1" style="width:72px">
+                            <span>秒还没做完，才先回一句「稍等」（这之前做完就直接回结果；0 = 从不先回）</span>
                         </div>
                         <small>
                             名单里的人<b>私聊这个微信</b>说的话，会直接交给 WorkBuddy 专家去做，做完把答复和文件发回给他（需要先打开上面的开关）。<br>
